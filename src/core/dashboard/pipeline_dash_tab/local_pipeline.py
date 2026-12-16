@@ -19,7 +19,9 @@ from PyQt6.QtGui import QFont
 
 from src.utils.logger_module.omix_logger import OmixForgeLogger
 from src.utils.subcommands.shell import run_shell_command
-from src.utils.constants import CONFIG_FILE,RUN_DIR, PIPELINES_RUNS, SAMPLE_PREP_DIR
+from src.utils.constants import (
+    CONFIG_FILE, RUN_DIR, PIPELINES_RUNS, SAMPLE_PREP_DIR, RUN_CARD_HEIGHT,
+)
 from src.utils.fileops.file_handle import ensure_directory, write_to_file, append_to_file, json_read, delete_file, delete_directory , tar_folder
 from src.utils.encryption.handle import encrypt_file, decrypt_file, generate_key
 from src.core.dashboard.pipeline_dash_tab.pipeline_args import PipelineArgsDialog
@@ -560,7 +562,7 @@ class PipelineLocal(QWidget):
 
     def render_cards(self):
         columns = 4
-        card_height = 70
+        card_height = RUN_CARD_HEIGHT
         row = 0
         col = 0
         for column in range(columns):

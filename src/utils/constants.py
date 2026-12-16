@@ -2,6 +2,8 @@ from pathlib import Path
 import os
 import json
 
+RUN_CARD_HEIGHT = 90
+
 APP_DIR = Path(f"/home/{os.getenv("USER")}/OmixForge")
 LOG_DIR = APP_DIR /  "OmixForge_logs"
 DATA_DIR = APP_DIR / "OmixForge_data"

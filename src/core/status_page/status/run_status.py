@@ -4,16 +4,18 @@ from pathlib import Path
 
 from src.assets.stylesheet import close_button_style
 from src.utils.logger_module.omix_logger import OmixForgeLogger
-from src.utils.constants import RUN_DIR, PIPELINES_RUNS, CONFIG_FILE
+from src.utils.constants import RUN_DIR, PIPELINES_RUNS, CONFIG_FILE, RUN_CARD_HEIGHT
 from src.utils.fileops.file_handle import list_files_in_directory, read_from_file, delete_directory, delete_file, json_read
 from src.core.status_page.run_state import classify_run_log, is_private_run
+from src.core.status_page.run_management import BatchRunWorker, RunSelectionToolbar
 from src.utils.theme_manager import theme_manager
 
 logger = OmixForgeLogger.get_logger()
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QFrame, QScrollArea, QSizePolicy,
-    QHBoxLayout, QGridLayout, QPushButton, QApplication, QSplitter
+    QHBoxLayout, QGridLayout, QPushButton, QApplication, QSplitter,
+    QCheckBox, QMessageBox, QProgressDialog
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QThreadPool
 from PyQt6.QtGui import QFont
@@ -23,6 +25,7 @@ from src.core.dashboard.pipeline_dash_tab.local_pipeline import PipelineLocal
 
 class PipelineCard(QFrame):
     clicked = pyqtSignal(str)
+    selection_changed = pyqtSignal(str, bool)
 
     # Maps run status to (accent_token, bg_token) theme token attribute names
     _STATUS_TOKENS = {
@@ -33,7 +36,10 @@ class PipelineCard(QFrame):
         "CANCELLED":   ("badge_neutral_border", "badge_neutral_bg"),
     }
 
-    def __init__(self, name, status="UNKNOWN", pid=None):
+    def __init__(
+        self, name, status="UNKNOWN", pid=None, selected=False,
+        selection_mode=False,
+    ):
         super().__init__()
         self.name = name
         self.status = status
@@ -44,9 +50,20 @@ class PipelineCard(QFrame):
         layout = QVBoxLayout()
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(5)
+        name_row = QHBoxLayout()
+        self.selection_checkbox = QCheckBox()
+        self.selection_checkbox.setAccessibleName(f"Select {name}")
+        self.selection_checkbox.setChecked(selected)
+        self.selection_checkbox.setVisible(selection_mode)
+        self.selection_checkbox.toggled.connect(
+            lambda checked: self.selection_changed.emit(self.name, checked)
+        )
+        name_row.addWidget(self.selection_checkbox)
         self._name_label = QLabel(name)
         self._name_label.setObjectName("pipelineCardName")
-        layout.addWidget(self._name_label)
+        name_row.addWidget(self._name_label)
+        name_row.addStretch()
+        layout.addLayout(name_row)
 
         self._detail_label = QLabel(f"PID {pid}  ·  {status}" if pid else status)
         self._detail_label.setObjectName("pipelineCardRunStatus")
@@ -95,6 +112,9 @@ class PipelineRunStatus(QWidget):
         self.PIPELINES_RUNS = self.constants.get("folders",{}).get("PIPELINES_RUNS", PIPELINES_RUNS)
        
         self.pipeline_runs = []
+        self.selected_runs = set()
+        self.selection_mode = False
+        self._batch_in_progress = False
         self.get_local_pipelines_status()
 
         main_layout = QVBoxLayout(self)
@@ -113,6 +133,15 @@ class PipelineRunStatus(QWidget):
         summary_header.addWidget(self.summary_label)
         summary_header.addStretch()
         main_layout.addLayout(summary_header)
+
+        self.selection_toolbar = RunSelectionToolbar()
+        self.selection_toolbar.selection_mode_changed.connect(
+            self._on_selection_mode_changed
+        )
+        self.selection_toolbar.select_all.connect(self.select_all_runs)
+        self.selection_toolbar.clear_selection.connect(self.clear_selection)
+        self.selection_toolbar.delete_selected.connect(self.delete_selected_runs)
+        main_layout.addWidget(self.selection_toolbar)
 
         # GRID LAYOUT FOR CARDS
         self.cards_grid = QGridLayout()
@@ -178,6 +207,7 @@ class PipelineRunStatus(QWidget):
     def refresh_visibility(self):
         """Immediately discard a selected private log when the session becomes public."""
         self.get_local_pipelines_status()
+        self.selected_runs.intersection_update(self.pipeline_runs)
         selected = getattr(self, "_selected_run", None)
         if selected and selected not in self.pipeline_runs:
             self._on_close_button_click()
@@ -213,11 +243,15 @@ class PipelineRunStatus(QWidget):
             status, pid = self._run_card_status(name, content)
             if status in status_counts:
                 status_counts[status] += 1
-            card = PipelineCard(name, status, pid)
+            card = PipelineCard(
+                name, status, pid, name in self.selected_runs,
+                self.selection_mode,
+            )
 
             card.clicked.connect(self.on_card_clicked)
+            card.selection_changed.connect(self._on_selection_changed)
 
-            card.setFixedHeight(90)
+            card.setFixedHeight(RUN_CARD_HEIGHT)
             card.setSizePolicy(
                 QSizePolicy.Policy.Expanding,
                 QSizePolicy.Policy.Fixed,
@@ -232,6 +266,7 @@ class PipelineRunStatus(QWidget):
             if col >= columns:
                 col = 0
                 row += 1
+        self.selection_toolbar.set_counts(len(self.selected_runs))
 
         tokens = theme_manager.get_tokens()
         self.summary_label.setText(
@@ -249,6 +284,111 @@ class PipelineRunStatus(QWidget):
         )
         self.summary_label.setStyleSheet(
             "font-weight: 700; font-size: 12px; padding: 4px 12px;"
+        )
+
+    def _on_selection_changed(self, name, checked):
+        if checked:
+            self.selected_runs.add(name)
+        else:
+            self.selected_runs.discard(name)
+        self.selection_toolbar.set_counts(len(self.selected_runs))
+
+    def _on_selection_mode_changed(self, enabled):
+        self.selection_mode = enabled
+        if not enabled:
+            self.selected_runs.clear()
+        self.render_cards()
+
+    def select_all_runs(self):
+        self.selected_runs = set(self.pipeline_runs)
+        self.render_cards()
+
+    def clear_selection(self):
+        self.selected_runs.clear()
+        self.render_cards()
+
+    def _confirm_delete(self, names):
+        response = QMessageBox.question(
+            self,
+            "Confirm deletion",
+            f"Delete {len(names)} selected run(s)? This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return response == QMessageBox.StandardButton.Yes
+
+    def delete_selected_runs(self):
+        names = sorted(self.selected_runs)
+        if not names or not self._confirm_delete(names):
+            return
+        self._start_delete_batch(names)
+
+    def _start_delete_batch(self, names):
+        self._batch_in_progress = True
+        self._refresh_timer.stop()
+        self.selection_toolbar.setEnabled(False)
+        dialog = QProgressDialog(
+            "Deleting selected runs...", "Cancel", 0, len(names), self
+        )
+        dialog.setWindowTitle("Batch delete")
+        dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        dialog.setMinimumDuration(0)
+
+        worker = BatchRunWorker(names, self._delete_run_files)
+        worker.signals.progress.connect(
+            lambda current, total, name: self._update_batch_progress(
+                dialog, current, total, name
+            )
+        )
+        worker.signals.finished.connect(
+            lambda succeeded, failed, skipped: self._on_delete_batch_finished(
+                dialog, succeeded, failed, skipped
+            )
+        )
+        dialog.canceled.connect(worker.cancel)
+        self._batch_dialog = dialog
+        self._batch_worker = worker
+        dialog.show()
+        QThreadPool.globalInstance().start(worker)
+
+    def _delete_run_files(self, file_name):
+        run_name = file_name.removesuffix(".txt")
+        delete_file(str(Path(self.RUN_DIR) / f"{run_name}.tar.gz.enc"))
+        delete_file(str(Path(self.PIPELINES_RUNS) / file_name))
+        delete_directory(str(Path(self.RUN_DIR) / run_name))
+        marker = Path(self.RUN_DIR) / ".private_runs" / f"{run_name}.json"
+        marker.unlink(missing_ok=True)
+
+    @staticmethod
+    def _update_batch_progress(dialog, current, total, name):
+        dialog.setLabelText(f"Deleting {name} ({current}/{total})")
+        dialog.setValue(current)
+
+    def _on_delete_batch_finished(self, dialog, succeeded, failed, skipped):
+        dialog.close()
+        dialog.deleteLater()
+        self._batch_in_progress = False
+        self._refresh_timer.start()
+        self.selection_toolbar.setEnabled(True)
+        self.selected_runs.difference_update(succeeded)
+        self.get_local_pipelines_status()
+        self.selected_runs.intersection_update(self.pipeline_runs)
+        if getattr(self, "_selected_run", None) not in self.pipeline_runs:
+            self._on_close_button_click()
+        self.render_cards()
+        self.running_jobs_count_changed.emit(self.get_running_jobs_count())
+
+        summary = (
+            f"Succeeded: {len(succeeded)}\n"
+            f"Failed: {len(failed)}\n"
+            f"Not started: {skipped}"
+        )
+        details = "\n".join(f"{name}: {error}" for name, error in failed)
+        if skipped:
+            summary += "\nThe remaining items were not started after cancellation."
+        QMessageBox.information(
+            self, "Batch delete complete",
+            summary + (f"\n\n{details}" if details else ""),
         )
 
     def _run_card_status(self, name, content):
@@ -353,49 +493,15 @@ class PipelineRunStatus(QWidget):
 
     
     def on_delete_clicked(self,file_name):
-        try:
-            # Stop any running details refresh timer
-            if self._details_timer:
-                try:
-                    self._details_timer.stop()
-                except Exception:
-                    pass
-                self._details_timer = None
-
-            # Hide and clear the details view
-            self.details_box.hide()
-            self.clear_details_layout()
-
-            app = QApplication.instance()
-            if getattr(app, "cred", False):
-                try:
-                    delete_file(f'{self.RUN_DIR}/{file_name.replace(".txt", ".tar.gz.enc")}')
-                except Exception:
-                    pass
-
-            # Delete the run files/directories if present
-            try:
-                delete_file(f"{self.PIPELINES_RUNS}/{file_name}")
-            except Exception:
-                pass
-
-            try:
-                delete_directory(f'{self.RUN_DIR}/{file_name.replace(".txt", "")}')
-            except Exception:
-                pass
-            try:
-                (Path(self.RUN_DIR) / ".private_runs" / f"{Path(file_name).stem}.json").unlink(missing_ok=True)
-            except OSError:
-                pass
-
-            logger.info(f"Successfully deleted run: {file_name}")
-        except Exception as e:
-            logger.error(f"Error deleting pipeline: {e}")
-
-        # Refresh pipeline list and UI state
-        self.pipeline_runs = []
-        self.get_local_pipelines_status()
-        self.render_cards()
+        if not self._confirm_delete([file_name]):
+            return
+        if self._details_timer:
+            self._details_timer.stop()
+            self._details_timer = None
+        self.details_box.hide()
+        self.clear_details_layout()
+        self.selected_runs.add(file_name)
+        self._start_delete_batch([file_name])
 
     def clear_details_layout(self):
         # Fully clear widgets and nested layouts from the details area.
@@ -437,6 +543,7 @@ class PipelineRunStatus(QWidget):
         # Called by timer to refresh list and cards
         try:
             self.get_local_pipelines_status()
+            self.selected_runs.intersection_update(self.pipeline_runs)
             selected = getattr(self, "_selected_run", None)
             if selected and selected not in self.pipeline_runs:
                 self._on_close_button_click()
