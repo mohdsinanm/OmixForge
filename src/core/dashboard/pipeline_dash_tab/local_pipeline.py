@@ -385,15 +385,25 @@ class PipelineLocal(QWidget):
                 logger.warning(f"Could not restore detached run from {metadata_path}: {exc}")
 
     def get_active_run_names(self):
-        return [
-            run_name for run_name, entry in self.processes.items()
-            if entry.get("detached")
-            and (
-                entry["proc"].poll() is None
-                if entry.get("proc") is not None
-                else self._pid_is_running(entry.get("pid"), entry.get("process_start_token"))
+        active_run_names = []
+        for run_name, entry in self.processes.items():
+            if run_name in self.active_runs:
+                active_run_names.append(run_name)
+                continue
+            if not entry.get("detached"):
+                continue
+            proc = entry.get("proc")
+            process_is_running = (
+                proc.poll() is None
+                if proc is not None
+                else self._pid_is_running(
+                    entry.get("pid"),
+                    entry.get("process_start_token"),
+                )
             )
-        ]
+            if process_is_running:
+                active_run_names.append(run_name)
+        return active_run_names
 
     def _monitor_detached_runs(self):
         for run_name, entry in list(self.processes.items()):
