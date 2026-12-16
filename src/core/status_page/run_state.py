@@ -32,6 +32,41 @@ def classify_run_log(log_content: str) -> str:
     return "Unknown"
 
 
+def is_run_active(
+    run_name: str,
+    run_dir,
+    pipeline_runs_dir,
+    active_run_names,
+    pid_is_running,
+) -> bool:
+    """Return whether a run is active based on its registry, metadata, or log."""
+    base_name = Path(str(run_name)).name
+    for suffix in (".txt", ".tar.gz.enc"):
+        if base_name.endswith(suffix):
+            base_name = base_name[:-len(suffix)]
+            break
+
+    if base_name in active_run_names:
+        return True
+
+    metadata_path = Path(run_dir) / base_name / "omixforge-run.json"
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if isinstance(metadata, dict):
+            pid = int(metadata.get("pid"))
+            if pid_is_running(pid, metadata.get("process_start_token")):
+                return True
+    except (OSError, ValueError, TypeError):
+        pass
+
+    log_path = Path(pipeline_runs_dir) / f"{base_name}.txt"
+    try:
+        log_content = log_path.read_text(encoding="utf-8", errors="ignore")
+        return classify_run_log(log_content) == "Running"
+    except OSError:
+        return False
+
+
 def is_private_run(run_name: str, run_dir) -> bool:
     """Recognize private runs from a durable marker or their run metadata/archive."""
     base_name = Path(str(run_name)).name

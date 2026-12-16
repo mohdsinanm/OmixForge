@@ -9,8 +9,9 @@ from src.utils.widgets.filetree import FilesTreeWidget
 from src.utils.widgets.loading import LoadingDialog
 from src.utils.resource import resource_path
 from src.utils.widgets.credential_popup import CredentialsDialog
-from src.core.status_page.run_state import classify_run_log, is_private_run
+from src.core.status_page.run_state import classify_run_log, is_private_run, is_run_active
 from src.core.status_page.run_management import BatchRunWorker, RunSelectionToolbar
+from src.core.dashboard.pipeline_dash_tab.local_pipeline import PipelineLocal
 from src.utils.theme_manager import theme_manager
 from src.utils.logger_module.error_reporting import show_error_dialog
 logger = OmixForgeLogger.get_logger()
@@ -290,11 +291,35 @@ class PipelineResultsPage(QWidget):
         self.selected_runs.clear()
         self.render_cards()
 
-    def _confirm_delete(self, names):
+    def _is_run_active(self, name):
+        return is_run_active(
+            name,
+            self.RUN_DIR,
+            self.PIPELINES_RUNS,
+            PipelineLocal.active_runs,
+            PipelineLocal._pid_is_running,
+        )
+
+    def _confirm_delete(self, names, running=()):
+        if not names:
+            QMessageBox.warning(
+                self,
+                "Running jobs cannot be deleted",
+                "Cancel the running job before deleting it:\n"
+                + "\n".join(running),
+            )
+            return False
+
+        message = f"Delete {len(names)} non-running run(s)? This cannot be undone."
+        if running:
+            message += (
+                "\n\nRunning jobs will be skipped. Cancel them before deleting:\n"
+                + "\n".join(running)
+            )
         response = QMessageBox.question(
             self,
             "Confirm deletion",
-            f"Delete {len(names)} selected run(s)? This cannot be undone.",
+            message,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -302,17 +327,25 @@ class PipelineResultsPage(QWidget):
 
     def delete_selected_runs(self):
         names = sorted(self.selected_runs)
-        if not names or not self._confirm_delete(names):
+        if not names:
+            return
+        running = [name for name in names if self._is_run_active(name)]
+        deletable = [name for name in names if name not in running]
+        if not self._confirm_delete(deletable, running):
             return
 
-        def delete_run(name):
-            path = Path(self.RUN_DIR) / name
-            if name.endswith(".tar.gz.enc"):
-                delete_file(str(path))
-            else:
-                delete_directory(str(path))
+        self._start_batch_operation(
+            "delete", deletable, self._delete_run_item, running
+        )
 
-        self._start_batch_operation("delete", names, delete_run)
+    def _delete_run_item(self, name):
+        if self._is_run_active(name):
+            raise RuntimeError("Run is still active; cancel it before deleting.")
+        path = Path(self.RUN_DIR) / name
+        if name.endswith(".tar.gz.enc"):
+            delete_file(str(path))
+        else:
+            delete_directory(str(path))
 
     def decrypt_selected_runs(self):
         names = sorted(
@@ -346,7 +379,7 @@ class PipelineResultsPage(QWidget):
             ),
         )
 
-    def _start_batch_operation(self, action, names, operation):
+    def _start_batch_operation(self, action, names, operation, running=()):
         self._batch_in_progress = True
         self._refresh_timer.stop()
         self.selection_toolbar.setEnabled(False)
@@ -366,7 +399,7 @@ class PipelineResultsPage(QWidget):
         )
         worker.signals.finished.connect(
             lambda succeeded, failed, skipped: self._on_batch_finished(
-                dialog, action, succeeded, failed, skipped
+                dialog, action, succeeded, failed, skipped, running
             )
         )
         dialog.canceled.connect(worker.cancel)
@@ -380,7 +413,9 @@ class PipelineResultsPage(QWidget):
         dialog.setLabelText(f"{verb} {name} ({current}/{total})")
         dialog.setValue(current)
 
-    def _on_batch_finished(self, dialog, action, succeeded, failed, skipped):
+    def _on_batch_finished(
+        self, dialog, action, succeeded, failed, skipped, running=()
+    ):
         dialog.close()
         dialog.deleteLater()
         self._batch_in_progress = False
@@ -399,6 +434,12 @@ class PipelineResultsPage(QWidget):
             f"Not started: {skipped}"
         )
         details = "\n".join(f"{name}: {error}" for name, error in failed)
+        if action == "delete":
+            summary += f"\nRunning jobs skipped: {len(running)}"
+            if running:
+                details += ("\n" if details else "") + "\n".join(
+                    f"{name}: cancel the run before deleting" for name in running
+                )
         if skipped:
             summary += "\nThe remaining items were not started after cancellation."
         QMessageBox.information(
@@ -473,11 +514,27 @@ class PipelineResultsPage(QWidget):
             try:
                 if app.cred and ".tar.gz.enc" in name:
                     actions.addWidget(decrept_btn)
-                    actions.addWidget(delete_btn)
+                    if self._is_run_active(name):
+                        actions.addWidget(
+                            QLabel(
+                                "Cancel this run before deleting it.",
+                                parent=self.details_box,
+                            )
+                        )
+                    else:
+                        actions.addWidget(delete_btn)
             except:
                 pass
         else:
-            actions.addWidget(delete_btn)
+            if self._is_run_active(name):
+                actions.addWidget(
+                    QLabel(
+                        "Cancel this run before deleting it.",
+                        parent=self.details_box,
+                    )
+                )
+            else:
+                actions.addWidget(delete_btn)
 
         self.details_layout.addLayout(actions)
         self._show_details_pane()
@@ -622,18 +679,20 @@ class PipelineResultsPage(QWidget):
         )
 
     def on_delete_clicked(self, name: str):
+        if self._is_run_active(name):
+            QMessageBox.warning(
+                self,
+                "Running job cannot be deleted",
+                "Cancel the run before deleting it.",
+            )
+            return
         if not self._confirm_delete([name]):
             return
 
-        def delete_run(item):
-            path = Path(self.RUN_DIR) / item
-            if item.endswith(".tar.gz.enc"):
-                delete_file(str(path))
-            else:
-                delete_directory(str(path))
-
         self.selected_runs.add(name)
-        self._start_batch_operation("delete", [name], delete_run)
+        self._start_batch_operation(
+            "delete", [name], self._delete_run_item
+        )
 
     def clear_details_layout(self):
         while self.details_layout.count():

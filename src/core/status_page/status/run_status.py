@@ -6,7 +6,7 @@ from src.assets.stylesheet import close_button_style
 from src.utils.logger_module.omix_logger import OmixForgeLogger
 from src.utils.constants import RUN_DIR, PIPELINES_RUNS, CONFIG_FILE, RUN_CARD_HEIGHT
 from src.utils.fileops.file_handle import list_files_in_directory, read_from_file, delete_directory, delete_file, json_read
-from src.core.status_page.run_state import classify_run_log, is_private_run
+from src.core.status_page.run_state import classify_run_log, is_private_run, is_run_active
 from src.core.status_page.run_management import BatchRunWorker, RunSelectionToolbar
 from src.utils.theme_manager import theme_manager
 
@@ -307,11 +307,35 @@ class PipelineRunStatus(QWidget):
         self.selected_runs.clear()
         self.render_cards()
 
-    def _confirm_delete(self, names):
+    def _is_run_active(self, file_name):
+        return is_run_active(
+            file_name,
+            self.RUN_DIR,
+            self.PIPELINES_RUNS,
+            PipelineLocal.active_runs,
+            PipelineLocal._pid_is_running,
+        )
+
+    def _confirm_delete(self, names, running=()):
+        if not names:
+            QMessageBox.warning(
+                self,
+                "Running jobs cannot be deleted",
+                "Cancel the running job before deleting it:\n"
+                + "\n".join(running),
+            )
+            return False
+
+        message = f"Delete {len(names)} non-running run(s)? This cannot be undone."
+        if running:
+            message += (
+                "\n\nRunning jobs will be skipped. Cancel them before deleting:\n"
+                + "\n".join(running)
+            )
         response = QMessageBox.question(
             self,
             "Confirm deletion",
-            f"Delete {len(names)} selected run(s)? This cannot be undone.",
+            message,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -319,11 +343,15 @@ class PipelineRunStatus(QWidget):
 
     def delete_selected_runs(self):
         names = sorted(self.selected_runs)
-        if not names or not self._confirm_delete(names):
+        if not names:
             return
-        self._start_delete_batch(names)
+        running = [name for name in names if self._is_run_active(name)]
+        deletable = [name for name in names if name not in running]
+        if not self._confirm_delete(deletable, running):
+            return
+        self._start_delete_batch(deletable, running)
 
-    def _start_delete_batch(self, names):
+    def _start_delete_batch(self, names, running=()):
         self._batch_in_progress = True
         self._refresh_timer.stop()
         self.selection_toolbar.setEnabled(False)
@@ -342,7 +370,7 @@ class PipelineRunStatus(QWidget):
         )
         worker.signals.finished.connect(
             lambda succeeded, failed, skipped: self._on_delete_batch_finished(
-                dialog, succeeded, failed, skipped
+                dialog, succeeded, failed, skipped, running
             )
         )
         dialog.canceled.connect(worker.cancel)
@@ -352,6 +380,8 @@ class PipelineRunStatus(QWidget):
         QThreadPool.globalInstance().start(worker)
 
     def _delete_run_files(self, file_name):
+        if self._is_run_active(file_name):
+            raise RuntimeError("Run is still active; cancel it before deleting.")
         run_name = file_name.removesuffix(".txt")
         delete_file(str(Path(self.RUN_DIR) / f"{run_name}.tar.gz.enc"))
         delete_file(str(Path(self.PIPELINES_RUNS) / file_name))
@@ -364,7 +394,9 @@ class PipelineRunStatus(QWidget):
         dialog.setLabelText(f"Deleting {name} ({current}/{total})")
         dialog.setValue(current)
 
-    def _on_delete_batch_finished(self, dialog, succeeded, failed, skipped):
+    def _on_delete_batch_finished(
+        self, dialog, succeeded, failed, skipped, running=()
+    ):
         dialog.close()
         dialog.deleteLater()
         self._batch_in_progress = False
@@ -381,9 +413,14 @@ class PipelineRunStatus(QWidget):
         summary = (
             f"Succeeded: {len(succeeded)}\n"
             f"Failed: {len(failed)}\n"
-            f"Not started: {skipped}"
+            f"Not started: {skipped}\n"
+            f"Running jobs skipped: {len(running)}"
         )
         details = "\n".join(f"{name}: {error}" for name, error in failed)
+        if running:
+            details += ("\n" if details else "") + "\n".join(
+                f"{name}: cancel the run before deleting" for name in running
+            )
         if skipped:
             summary += "\nThe remaining items were not started after cancellation."
         QMessageBox.information(
@@ -435,7 +472,9 @@ class PipelineRunStatus(QWidget):
         close_btn.setStyleSheet(close_button_style())
         close_btn.setFixedSize(40,30)
         close_btn.clicked.connect(self._on_close_button_click)
-        self.action_items_top.addWidget(QLabel(f"Details for pipeline: {name}"))
+
+        title = QLabel(f"Details for pipeline: {name}")
+        self.action_items_top.addWidget(title, 1)
         self.action_items_top.addWidget(close_btn)
 
         self.details_layout.addLayout(self.action_items_top)
@@ -471,14 +510,18 @@ class PipelineRunStatus(QWidget):
         self._details_timer.timeout.connect(lambda: self._refresh_details_content(name))
         self._details_timer.start()
 
-        # Action section - create fresh layout each time
         action_section = QHBoxLayout()
-
-        delete_btn = QPushButton("Delete", parent=self.details_box)
-        delete_btn.setFixedSize(70, 30)
-        delete_btn.clicked.connect(lambda: self.on_delete_clicked(name))
-
-        action_section.addWidget(delete_btn)
+        action_section.addStretch()
+        if self._is_run_active(name):
+            action_section.addWidget(
+                QLabel("Cancel this run before deleting it.", parent=self.details_box)
+            )
+        else:
+            delete_btn = QPushButton("Delete", parent=self.details_box)
+            delete_btn.setObjectName("legacyRunDeleteButton")
+            delete_btn.setFixedSize(80, 32)
+            delete_btn.clicked.connect(lambda: self.on_delete_clicked(name))
+            action_section.addWidget(delete_btn)
         self.details_layout.addLayout(action_section)
 
         self.details_box.show()
@@ -493,6 +536,13 @@ class PipelineRunStatus(QWidget):
 
     
     def on_delete_clicked(self,file_name):
+        if self._is_run_active(file_name):
+            QMessageBox.warning(
+                self,
+                "Running job cannot be deleted",
+                "Cancel the run before deleting it.",
+            )
+            return
         if not self._confirm_delete([file_name]):
             return
         if self._details_timer:
