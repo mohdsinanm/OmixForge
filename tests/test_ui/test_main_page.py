@@ -282,6 +282,7 @@ def test_close_prompt_respects_run_mode_permissions(window, monkeypatch):
             RejectRole = object()
 
         instances = []
+        selected_button = None
 
         def __init__(self, _parent):
             self.buttons = []
@@ -304,22 +305,33 @@ def test_close_prompt_respects_run_mode_permissions(window, monkeypatch):
             pass
 
         def clickedButton(self):
-            return self.buttons[0]
+            return self.selected_button or self.buttons[0]
 
     monkeypatch.setattr(main_module, "QMessageBox", Prompt)
     app = QApplication.instance()
     monkeypatch.setattr(app, "cred", None, raising=False)
+    monkeypatch.setattr(PipelineLocal, "active_runs", {"demo_run"})
 
     local_pipeline = SimpleNamespace(
-        get_active_run_names=lambda: ["demo_run"],
-        processes={"demo_run": {"metadata": {"encrypted": False}}},
+        processes={
+            "demo_run": {
+                "proc": SimpleNamespace(poll=lambda: 0),
+                "metadata": {"encrypted": False},
+            }
+        },
+        active_runs=PipelineLocal.active_runs,
+        _pid_is_running=lambda *_args: False,
         _encrypting_runs=set(),
         completed_detached_runs={},
         cancel_active_runs=lambda: None,
     )
+    local_pipeline.get_active_run_names = lambda: PipelineLocal.get_active_run_names(
+        local_pipeline
+    )
     window._main_ui_loaded = True
     window.pipeline_dashboard = SimpleNamespace(local_pipeline_tab=local_pipeline)
-    window.plugin_manager = SimpleNamespace(unload_all=lambda: None)
+    cleanup_calls = []
+    window.plugin_manager = SimpleNamespace(unload_all=lambda: cleanup_calls.append(True))
 
     window.closeEvent(QCloseEvent())
     assert Prompt.instances[-1].buttons == [
@@ -339,6 +351,35 @@ def test_close_prompt_respects_run_mode_permissions(window, monkeypatch):
     window.closeEvent(QCloseEvent())
     assert "Cancel runs and close" in Prompt.instances[-1].buttons
     assert "Close; encrypt on next login" in Prompt.instances[-1].buttons
+
+    app.cred = None
+    local_pipeline.processes["demo_run"]["metadata"]["encrypted"] = False
+    Prompt.selected_button = "Keep app open"
+    cleanup_count = len(cleanup_calls)
+
+    first_close = QCloseEvent()
+    window.closeEvent(first_close)
+    assert not first_close.isAccepted()
+
+    second_close = QCloseEvent()
+    window.closeEvent(second_close)
+    assert not second_close.isAccepted()
+    assert len(Prompt.instances) == 5
+    assert len(cleanup_calls) == cleanup_count
+
+
+def test_instance_confirmation_dialogs_choose_non_destructive_action(qtbot):
+    from PyQt6.QtWidgets import QMessageBox
+
+    prompt = QMessageBox()
+    qtbot.addWidget(prompt)
+    continue_button = prompt.addButton(
+        "Continue after closing", QMessageBox.ButtonRole.AcceptRole
+    )
+
+    prompt.exec()
+
+    assert prompt.clickedButton() is continue_button
 
 
 def test_public_session_cannot_cancel_private_pipeline_run(qtbot, monkeypatch):

@@ -8,11 +8,27 @@ from PyQt6.QtWidgets import QMessageBox
 @pytest.fixture(autouse=True)
 def auto_confirm_dialogs(monkeypatch):
     """Prevent modal dialogs from blocking pytest UI tests."""
+    def auto_click_button(dialog):
+        non_destructive_choices = {
+            "Continue after closing",
+            "Close; encrypt on next login",
+            "Continue in background",
+        }
+        return next(
+            (
+                button for button in dialog.buttons()
+                if button.text() in non_destructive_choices
+            ),
+            None,
+        )
+
     monkeypatch.setattr(
         QMessageBox,
         "question",
         lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
     )
+    monkeypatch.setattr(QMessageBox, "exec", lambda *_args, **_kwargs: 0)
+    monkeypatch.setattr(QMessageBox, "clickedButton", auto_click_button)
     monkeypatch.setattr(
         QMessageBox,
         "information",
