@@ -2,7 +2,7 @@
 from pathlib import Path
 from src.assets.stylesheet import close_button_style
 from src.utils.logger_module.omix_logger import OmixForgeLogger
-from src.utils.constants import PIPELINE_DIR, CONFIG_FILE
+from src.utils.constants import PIPELINE_DIR, CONFIG_FILE, RUN_CARD_HEIGHT
 from src.utils.fileops.file_handle import list_files_in_directory, json_read, file_exists
 from src.utils.widgets.filetree import FilesTreeWidget
 from src.utils.resource import resource_path
@@ -83,6 +83,7 @@ class PipelineEditorTab(QWidget):
         self.cards_grid = QGridLayout()
         self.cards_grid.setContentsMargins(12, 12, 12, 12)
         self.cards_grid.setVerticalSpacing(10)
+        self.cards_grid.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         scroll = QScrollArea()
         scroll.setObjectName("pipelineEditorScroll")
@@ -148,7 +149,7 @@ class PipelineEditorTab(QWidget):
             card = PipelineDataCard(name)
             card.clicked.connect(self.on_card_clicked)
 
-            card.setMaximumHeight(150)
+            card.setFixedHeight(RUN_CARD_HEIGHT)
 
             self.cards_grid.addWidget(card, row, col)
 

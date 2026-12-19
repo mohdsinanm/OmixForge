@@ -2,21 +2,24 @@
 from pathlib import Path
 from src.assets.stylesheet import close_button_style
 from src.utils.logger_module.omix_logger import OmixForgeLogger
-from src.utils.constants import RUN_DIR, PIPELINES_RUNS, CONFIG_FILE
+from src.utils.constants import RUN_DIR, PIPELINES_RUNS, CONFIG_FILE, RUN_CARD_HEIGHT
 from src.utils.fileops.file_handle import list_files_in_directory, delete_directory, delete_file, untar_folder, json_read, file_exists
 from src.utils.encryption.handle import generate_key, decrypt_file
 from src.utils.widgets.filetree import FilesTreeWidget
 from src.utils.widgets.loading import LoadingDialog
 from src.utils.resource import resource_path
 from src.utils.widgets.credential_popup import CredentialsDialog
-from src.core.status_page.run_state import classify_run_log, is_private_run
+from src.core.status_page.run_state import classify_run_log, is_private_run, is_run_active
+from src.core.status_page.run_management import BatchRunWorker, RunSelectionToolbar
+from src.core.dashboard.pipeline_dash_tab.local_pipeline import PipelineLocal
 from src.utils.theme_manager import theme_manager
 from src.utils.logger_module.error_reporting import show_error_dialog
 logger = OmixForgeLogger.get_logger()
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QFrame, QScrollArea,
-    QHBoxLayout, QGridLayout, QPushButton, QApplication, QMessageBox, QDialog, QSplitter
+    QHBoxLayout, QGridLayout, QPushButton, QApplication, QMessageBox, QDialog,
+    QSplitter, QCheckBox, QProgressDialog
 )
 
 from PyQt6.QtSvgWidgets import QSvgWidget
@@ -41,25 +44,34 @@ class TarDecryptWorker(QRunnable):
     @pyqtSlot()
     def run(self):
         try:
-
-            key = generate_key(
-                f"{self.cred.get('user', '')}:{self.cred.get('password', '')}"
+            decrypt_run(
+                self.run_name, self.run_dir, self.cred, self.tar_name
             )
-
-            archive_path = decrypt_file(self.tar_name, key)
-            untar_folder(archive_path, str(Path(self.run_dir).parent))
-            delete_file(archive_path)
-
             self.signals.finished.emit(self.run_name)
 
         except Exception as e:
             logger.exception(f"Failed to decrypt pipeline archive {self.run_name}: {e}")
             self.signals.error.emit(self.run_name, str(e))
 
+def decrypt_run(run_name, run_dir, cred, tar_name=None):
+    key = generate_key(
+        f"{cred.get('user', '')}:{cred.get('password', '')}"
+    )
+    archive_path = decrypt_file(
+        tar_name or str(Path(run_dir) / run_name), key
+    )
+    untar_folder(archive_path, str(Path(run_dir).parent))
+    delete_file(archive_path)
+
+
 class PipelineDataCard(QFrame):
     clicked = pyqtSignal(str)
+    selection_changed = pyqtSignal(str, bool)
 
-    def __init__(self, name: str, locked: bool = False, status: str = "Unknown"):
+    def __init__(
+        self, name: str, locked: bool = False, status: str = "Unknown",
+        selected: bool = False, selection_mode: bool = False,
+    ):
         super().__init__()
         self.name = name
         self.locked = locked
@@ -72,6 +84,15 @@ class PipelineDataCard(QFrame):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(8)
+
+        self.selection_checkbox = QCheckBox()
+        self.selection_checkbox.setAccessibleName(f"Select {name}")
+        self.selection_checkbox.setChecked(selected)
+        self.selection_checkbox.setVisible(selection_mode)
+        self.selection_checkbox.toggled.connect(
+            lambda checked: self.selection_changed.emit(self.name, checked)
+        )
+        layout.addWidget(self.selection_checkbox)
 
         # Pipeline name
         self.label = QLabel(name)
@@ -123,6 +144,9 @@ class PipelineResultsPage(QWidget):
         super().__init__(parent)
 
         self.pipeline_runs = []
+        self.selected_runs = set()
+        self.selection_mode = False
+        self._batch_in_progress = False
         self.files_tree_window = None
 
         self.constants = json_read(CONFIG_FILE)
@@ -133,9 +157,20 @@ class PipelineResultsPage(QWidget):
         self.get_local_pipelines_status()
 
         main_layout = QVBoxLayout(self)
+        self.selection_toolbar = RunSelectionToolbar(allow_decrypt=True)
+        self.selection_toolbar.selection_mode_changed.connect(
+            self._on_selection_mode_changed
+        )
+        self.selection_toolbar.select_all.connect(self.select_all_runs)
+        self.selection_toolbar.clear_selection.connect(self.clear_selection)
+        self.selection_toolbar.delete_selected.connect(self.delete_selected_runs)
+        self.selection_toolbar.decrypt_selected.connect(self.decrypt_selected_runs)
+        main_layout.addWidget(self.selection_toolbar)
 
         # Cards Grid
         self.cards_grid = QGridLayout()
+        self.cards_grid.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.cards_grid.setVerticalSpacing(8)
 
         scroll = QScrollArea()
         scroll.setObjectName("runResultsScroll")
@@ -193,6 +228,7 @@ class PipelineResultsPage(QWidget):
 
     def refresh_visibility(self):
         self.get_local_pipelines_status()
+        self.selected_runs.intersection_update(self.pipeline_runs)
         selected = getattr(self, "_selected_run", None)
         if selected and selected not in self.pipeline_runs:
             self._on_close_button_click()
@@ -211,10 +247,14 @@ class PipelineResultsPage(QWidget):
 
         for name in self.pipeline_runs:
             locked = name.endswith(".tar.gz.enc")
-            card = PipelineDataCard(name, locked, self._get_run_status(name, locked))
+            card = PipelineDataCard(
+                name, locked, self._get_run_status(name, locked),
+                name in self.selected_runs, self.selection_mode,
+            )
             card.clicked.connect(self.on_card_clicked)
+            card.selection_changed.connect(self._on_selection_changed)
 
-            card.setMaximumHeight(150)
+            card.setFixedHeight(RUN_CARD_HEIGHT)
 
             self.cards_grid.addWidget(card, row, col)
 
@@ -222,6 +262,189 @@ class PipelineResultsPage(QWidget):
             if col >= columns:
                 col = 0
                 row += 1
+        self._update_selection_toolbar()
+
+    def _on_selection_changed(self, name, checked):
+        if checked:
+            self.selected_runs.add(name)
+        else:
+            self.selected_runs.discard(name)
+        self._update_selection_toolbar()
+
+    def _on_selection_mode_changed(self, enabled):
+        self.selection_mode = enabled
+        if not enabled:
+            self.selected_runs.clear()
+        self.render_cards()
+
+    def _update_selection_toolbar(self):
+        decryptable = sum(
+            name.endswith(".tar.gz.enc") for name in self.selected_runs
+        )
+        self.selection_toolbar.set_counts(len(self.selected_runs), decryptable)
+
+    def select_all_runs(self):
+        self.selected_runs = set(self.pipeline_runs)
+        self.render_cards()
+
+    def clear_selection(self):
+        self.selected_runs.clear()
+        self.render_cards()
+
+    def _is_run_active(self, name):
+        return is_run_active(
+            name,
+            self.RUN_DIR,
+            self.PIPELINES_RUNS,
+            PipelineLocal.active_runs,
+            PipelineLocal._pid_is_running,
+        )
+
+    def _confirm_delete(self, names, running=()):
+        if not names:
+            QMessageBox.warning(
+                self,
+                "Running jobs cannot be deleted",
+                "Cancel the running job before deleting it:\n"
+                + "\n".join(running),
+            )
+            return False
+
+        message = f"Delete {len(names)} non-running run(s)? This cannot be undone."
+        if running:
+            message += (
+                "\n\nRunning jobs will be skipped. Cancel them before deleting:\n"
+                + "\n".join(running)
+            )
+        response = QMessageBox.question(
+            self,
+            "Confirm deletion",
+            message,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return response == QMessageBox.StandardButton.Yes
+
+    def delete_selected_runs(self):
+        names = sorted(self.selected_runs)
+        if not names:
+            return
+        running = [name for name in names if self._is_run_active(name)]
+        deletable = [name for name in names if name not in running]
+        if not self._confirm_delete(deletable, running):
+            return
+
+        self._start_batch_operation(
+            "delete", deletable, self._delete_run_item, running
+        )
+
+    def _delete_run_item(self, name):
+        if self._is_run_active(name):
+            raise RuntimeError("Run is still active; cancel it before deleting.")
+        path = Path(self.RUN_DIR) / name
+        if name.endswith(".tar.gz.enc"):
+            delete_file(str(path))
+        else:
+            delete_directory(str(path))
+
+    def decrypt_selected_runs(self):
+        names = sorted(
+            name for name in self.selected_runs
+            if name.endswith(".tar.gz.enc")
+        )
+        if not names:
+            return
+
+        dialog = CredentialsDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        username, password = dialog.get_credentials()
+        if not username or not password:
+            QMessageBox.warning(self, "Error", "Username and password required")
+            return
+
+        cred = {"user": username, "password": password}
+        app = QApplication.instance()
+        if getattr(app, "cred", None) != cred:
+            QMessageBox.warning(self, "Error", "Credentials do not match")
+            return
+
+        self._start_batch_operation(
+            "decrypt", names,
+            lambda name: decrypt_run(
+                name,
+                str(Path(self.RUN_DIR) / name.removesuffix(".tar.gz.enc")),
+                cred,
+                str(Path(self.RUN_DIR) / name),
+            ),
+        )
+
+    def _start_batch_operation(self, action, names, operation, running=()):
+        self._batch_in_progress = True
+        self._refresh_timer.stop()
+        self.selection_toolbar.setEnabled(False)
+        verb = {"delete": "Deleting", "decrypt": "Decrypting"}[action]
+        dialog = QProgressDialog(
+            f"{verb} selected runs...", "Cancel", 0, len(names), self
+        )
+        dialog.setWindowTitle(f"Batch {action}")
+        dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        dialog.setMinimumDuration(0)
+
+        worker = BatchRunWorker(names, operation)
+        worker.signals.progress.connect(
+            lambda current, total, name: self._update_batch_progress(
+                dialog, verb, current, total, name
+            )
+        )
+        worker.signals.finished.connect(
+            lambda succeeded, failed, skipped: self._on_batch_finished(
+                dialog, action, succeeded, failed, skipped, running
+            )
+        )
+        dialog.canceled.connect(worker.cancel)
+        self._batch_dialog = dialog
+        self._batch_worker = worker
+        dialog.show()
+        QThreadPool.globalInstance().start(worker)
+
+    @staticmethod
+    def _update_batch_progress(dialog, verb, current, total, name):
+        dialog.setLabelText(f"{verb} {name} ({current}/{total})")
+        dialog.setValue(current)
+
+    def _on_batch_finished(
+        self, dialog, action, succeeded, failed, skipped, running=()
+    ):
+        dialog.close()
+        dialog.deleteLater()
+        self._batch_in_progress = False
+        self._refresh_timer.start()
+        self.selection_toolbar.setEnabled(True)
+        self.selected_runs.difference_update(succeeded)
+        self.get_local_pipelines_status()
+        self.selected_runs.intersection_update(self.pipeline_runs)
+        if getattr(self, "_selected_run", None) not in self.pipeline_runs:
+            self._on_close_button_click()
+        self.render_cards()
+
+        summary = (
+            f"Succeeded: {len(succeeded)}\n"
+            f"Failed: {len(failed)}\n"
+            f"Not started: {skipped}"
+        )
+        details = "\n".join(f"{name}: {error}" for name, error in failed)
+        if action == "delete":
+            summary += f"\nRunning jobs skipped: {len(running)}"
+            if running:
+                details += ("\n" if details else "") + "\n".join(
+                    f"{name}: cancel the run before deleting" for name in running
+                )
+        if skipped:
+            summary += "\nThe remaining items were not started after cancellation."
+        QMessageBox.information(
+            self, f"Batch {action} complete", summary + (f"\n\n{details}" if details else "")
+        )
 
     def _get_run_status(self, name: str, locked: bool = False) -> str:
         run_name = name.removesuffix(".tar.gz.enc") if locked else name
@@ -291,11 +514,27 @@ class PipelineResultsPage(QWidget):
             try:
                 if app.cred and ".tar.gz.enc" in name:
                     actions.addWidget(decrept_btn)
-                    actions.addWidget(delete_btn)
+                    if self._is_run_active(name):
+                        actions.addWidget(
+                            QLabel(
+                                "Cancel this run before deleting it.",
+                                parent=self.details_box,
+                            )
+                        )
+                    else:
+                        actions.addWidget(delete_btn)
             except:
                 pass
         else:
-            actions.addWidget(delete_btn)
+            if self._is_run_active(name):
+                actions.addWidget(
+                    QLabel(
+                        "Cancel this run before deleting it.",
+                        parent=self.details_box,
+                    )
+                )
+            else:
+                actions.addWidget(delete_btn)
 
         self.details_layout.addLayout(actions)
         self._show_details_pane()
@@ -440,30 +679,20 @@ class PipelineResultsPage(QWidget):
         )
 
     def on_delete_clicked(self, name: str):
-
-        try:
-
-            if name.endswith(".tar.gz.enc"):
-                delete_file(f"{self.RUN_DIR}/{name}")
-            else:
-                delete_directory(f"{self.RUN_DIR}/{name}")
-            logger.info(f"Deleted pipeline: {name}")
-
-            # Cleanup UI
-            self.clear_details_layout()
-            self.details_box.hide()
-
-            self.get_local_pipelines_status()
-            self.render_cards()
-
-        except Exception as e:
-            logger.exception(f"Error deleting pipeline {name}: {e}")
-            show_error_dialog(
+        if self._is_run_active(name):
+            QMessageBox.warning(
                 self,
-                "Delete Failed",
-                f"Could not delete {name}. Check the log, then retry.",
-                str(e),
+                "Running job cannot be deleted",
+                "Cancel the run before deleting it.",
             )
+            return
+        if not self._confirm_delete([name]):
+            return
+
+        self.selected_runs.add(name)
+        self._start_batch_operation(
+            "delete", [name], self._delete_run_item
+        )
 
     def clear_details_layout(self):
         while self.details_layout.count():
@@ -489,6 +718,7 @@ class PipelineResultsPage(QWidget):
     def _periodic_refresh(self):
         try:
             self.get_local_pipelines_status()
+            self.selected_runs.intersection_update(self.pipeline_runs)
             selected = getattr(self, "_selected_run", None)
             if selected and selected not in self.pipeline_runs:
                 self._on_close_button_click()

@@ -1,5 +1,5 @@
 APP_NAME = omixforge
-VERSION ?= 2.0.1
+VERSION ?= 2.0.2
 ARCH = amd64
 BUILD_DIR = $(APP_NAME)_$(VERSION)_$(ARCH)
 ENTRY_POINT = src/__main__.py
