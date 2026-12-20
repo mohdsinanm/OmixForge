@@ -1,6 +1,8 @@
 *__pycache__
 .pytest_cache/
-.vscode/
+!.vscode/
+.vscode/*
+!.vscode/mcp.json
 .nextflow.log
 /build/
 /dist/*

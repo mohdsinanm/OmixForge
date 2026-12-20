@@ -29,6 +29,7 @@ from src.core.dashboard.pipeline_dash_tab.pipeline_card import PipelineCard
 from src.assets.stylesheet import close_button_style
 from src.utils.theme_manager import theme_manager
 from src.utils.logger_module.error_reporting import show_error_dialog
+from src.core.status_page.run_state import pid_is_running, process_start_token
 
 logger = OmixForgeLogger.get_logger()
 
@@ -302,39 +303,11 @@ class PipelineLocal(QWidget):
 
     @staticmethod
     def _process_start_token(pid):
-        """Return Linux /proc start time to guard against PID reuse."""
-        try:
-            stat = Path(f"/proc/{pid}/stat").read_text()
-            fields_after_name = stat[stat.rfind(")") + 1:].split()
-            return fields_after_name[19]
-        except (OSError, IndexError, ValueError):
-            return None
+        return process_start_token(pid)
 
     @classmethod
     def _pid_is_running(cls, pid, start_token=None):
-        if not pid:
-            return False
-        try:
-            os.kill(int(pid), 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            pass
-        except (OSError, ValueError, TypeError):
-            return False
-        try:
-            stat = Path(f"/proc/{int(pid)}/stat").read_text()
-            fields_after_name = stat[stat.rfind(")") + 1:].split()
-            if fields_after_name[0] == "Z":
-                return False
-            current_token = fields_after_name[19]
-        except OSError:
-            # Some confined builds restrict /proc reads; kill(pid, 0) already
-            # confirmed that a process with this PID exists.
-            return True
-        except (IndexError, ValueError):
-            return False
-        return current_token == start_token if start_token is not None else current_token is not None
+        return pid_is_running(pid, start_token)
 
     def _read_run_exit_code(self, run_name):
         try:
