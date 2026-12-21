@@ -568,7 +568,8 @@ class ThemeManager(QObject):
         }}
 
         QPushButton#logoutButton, QPushButton#themeToggleButton,
-        QPushButton#deletePluginButton {{
+        QPushButton#deletePluginButton, QPushButton#pipeline_run_btn,
+        QPushButton#pipeline_cancel_btn, QPushButton#pipeline_delete_btn {{
             background-color: transparent;
             border: 1px solid transparent;
             border-radius: 6px;
@@ -578,9 +579,27 @@ class ThemeManager(QObject):
         }}
 
         QPushButton#logoutButton:hover, QPushButton#themeToggleButton:hover,
-        QPushButton#deletePluginButton:hover {{
+        QPushButton#deletePluginButton:hover,
+        QPushButton#pipeline_run_btn:hover,
+        QPushButton#pipeline_cancel_btn:hover, QPushButton#pipeline_delete_btn:hover {{
             background-color: {t.hover_bg};
             border-color: {t.border_standard};
+        }}
+
+        QPushButton#pipeline_run_btn {{
+            background-color: #000000;
+            border: 1px solid #000000;
+            border-radius: 6px;
+            color: #FFFFFF;
+        }}
+
+        QPushButton#pipeline_run_btn:hover,
+        QPushButton#pipeline_run_btn:disabled,
+        QPushButton#pipeline_run_btn:disabled:hover {{
+            background-color: #000000;
+            border: 1px solid #000000;
+            border-radius: 6px;
+            color: #FFFFFF;
         }}
 
         /* Sidebar Navigation */
@@ -668,7 +687,6 @@ class ThemeManager(QObject):
         QPushButton#dashboardPrimaryButton,
         QPushButton#import_from_url,
         QPushButton#import_selected_pipeline,
-        QPushButton#pipeline_run_btn,
         QPushButton#publicStartButton {{
             background-color: {t.btn_primary_bg};
             border: 1px solid {t.btn_primary_border};
@@ -682,7 +700,6 @@ class ThemeManager(QObject):
         QPushButton#dashboardPrimaryButton:hover,
         QPushButton#import_from_url:hover,
         QPushButton#import_selected_pipeline:hover,
-        QPushButton#pipeline_run_btn:hover,
         QPushButton#publicStartButton:hover {{
             background-color: {t.btn_primary_hover_bg};
             border-color: {t.btn_primary_hover_bg};
@@ -694,7 +711,6 @@ class ThemeManager(QObject):
         QPushButton#dashboardPrimaryButton:disabled,
         QPushButton#import_from_url:disabled,
         QPushButton#import_selected_pipeline:disabled,
-        QPushButton#pipeline_run_btn:disabled,
         QPushButton#publicStartButton:disabled {{
             background-color: {t.btn_primary_disabled_bg};
             border-color: {t.btn_primary_disabled_bg};

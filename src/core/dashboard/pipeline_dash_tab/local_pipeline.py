@@ -14,8 +14,8 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QFrame, QScrollArea, QSizePolicy,
     QHBoxLayout, QGridLayout, QPushButton, QDialog, QMessageBox, QApplication, QSplitter
 )
-from PyQt6.QtCore import Qt, pyqtSignal, QProcess, QThread, QObject, QRunnable, QThreadPool, pyqtSlot, QObject, pyqtSignal, QTimer
-from PyQt6.QtGui import QFont
+from PyQt6.QtCore import Qt, QSize, pyqtSignal, QProcess, QThread, QObject, QRunnable, QThreadPool, pyqtSlot, QObject, pyqtSignal, QTimer
+from PyQt6.QtGui import QFont, QIcon
 
 from src.utils.logger_module.omix_logger import OmixForgeLogger
 from src.utils.subcommands.shell import run_shell_command
@@ -27,6 +27,7 @@ from src.utils.encryption.handle import encrypt_file, decrypt_file, generate_key
 from src.core.dashboard.pipeline_dash_tab.pipeline_args import PipelineArgsDialog
 from src.core.dashboard.pipeline_dash_tab.pipeline_card import PipelineCard
 from src.assets.stylesheet import close_button_style
+from src.utils.resource import resource_path
 from src.utils.theme_manager import theme_manager
 from src.utils.logger_module.error_reporting import show_error_dialog
 from src.core.status_page.run_state import pid_is_running, process_start_token
@@ -197,6 +198,7 @@ class PipelineLocal(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        theme_manager.theme_changed.connect(self._on_pipeline_action_theme_changed)
         # keep references to running processes so they are not GC'd
         self.processes = {}
         self.run_credentials = {}
@@ -769,22 +771,38 @@ class PipelineLocal(QWidget):
         self.details_layout.addWidget(scroll)
                 
         self.action_section = QHBoxLayout()
+        self.action_section.setContentsMargins(0, 0, 0, 0)
+        self.action_section.setSpacing(6)
         
-        delete_btn = QPushButton("Delete", parent=self.details_box)
+        delete_btn = QPushButton(parent=self.details_box)
         delete_btn.setObjectName("pipeline_delete_btn")
-        delete_btn.setFixedSize(70, 30)
+        delete_btn.setFixedSize(42, 40)
+        delete_btn.setIconSize(QSize(20, 20))
+        delete_btn.setToolTip("Delete pipeline")
+        delete_btn.setAccessibleName("Delete pipeline")
+        delete_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         delete_btn.clicked.connect(self.on_delete_clicked)
 
-        # Run and Cancel buttons
-        self.run_btn = QPushButton("Run", parent=self.details_box)
+        self.run_btn = QPushButton(parent=self.details_box)
         self.run_btn.setObjectName("pipeline_run_btn")
-        self.run_btn.setFixedSize(60, 30)
+        self.run_btn.setFixedSize(42, 40)
+        self.run_btn.setIconSize(QSize(20, 20))
+        self.run_btn.setToolTip("Run pipeline")
+        self.run_btn.setAccessibleName("Run pipeline")
+        self.run_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.run_btn.clicked.connect(self.on_run_clicked)
 
-        self.cancel_btn = QPushButton("Cancel", parent=self.details_box)
+        self.cancel_btn = QPushButton(parent=self.details_box)
         self.cancel_btn.setObjectName("pipeline_cancel_btn")
-        self.cancel_btn.setFixedSize(70, 30)
+        self.cancel_btn.setFixedSize(42, 40)
+        self.cancel_btn.setIconSize(QSize(20, 20))
+        self.cancel_btn.setToolTip("Cancel pipeline run")
+        self.cancel_btn.setAccessibleName("Cancel pipeline run")
+        self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.cancel_btn.clicked.connect(self.on_cancel_clicked)
+
+        self.pipeline_action_buttons = (delete_btn, self.run_btn, self.cancel_btn)
+        self._refresh_pipeline_action_icons()
 
         # If this pipeline already has a running process, reflect that in the UI
         running_rn = self._find_run_for_pipeline(name)
@@ -801,11 +819,30 @@ class PipelineLocal(QWidget):
             self.run_btn.setEnabled(True)
             self.cancel_btn.setEnabled(False)
 
+        self._refresh_pipeline_action_icons()
+        self.action_section.addStretch()
         self.action_section.addWidget(self.run_btn)
         self.action_section.addWidget(self.cancel_btn)
         self.action_section.addWidget(delete_btn)
         self.details_layout.addLayout(self.action_section)
         self._show_details_pane()
+
+    def _on_pipeline_action_theme_changed(self, _theme_name):
+        self._refresh_pipeline_action_icons()
+
+    def _refresh_pipeline_action_icons(self):
+        if not hasattr(self, "pipeline_action_buttons"):
+            return
+        delete_btn, run_btn, cancel_btn = self.pipeline_action_buttons
+        dark = theme_manager.is_dark()
+        delete_btn.setIcon(QIcon(resource_path(
+            "src/assets/delete_dark.svg" if dark else "src/assets/delete.svg"
+        )))
+        run_icon = "src/assets/run_dark.svg"
+        run_btn.setIcon(QIcon(resource_path(run_icon)))
+        cancel_btn.setIcon(QIcon(resource_path(
+            "src/assets/cancel_dark.svg" if dark else "src/assets/cancel.svg"
+        )))
 
     def _show_details_pane(self):
         self.details_box.show()
