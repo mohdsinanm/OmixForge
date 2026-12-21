@@ -1,8 +1,12 @@
-omixforge (2.0.2-1) noble; urgency=medium
+omixforge (2.0.3-1) noble; urgency=medium
 
   * Add run selection and batch delete/decrypt with progress and failure summaries.
   * Prevent deleting active runs; allow deletion after cancellation.
   * Standardize pipeline card heights and refine run detail controls.
+  * Add MCP workflow configuration, execution, status, and log management features.
+  * Publish MCP pipeline outputs to per-run directories configured in application settings.
+  * Improve theme-aware close, run, delete, install, and plugin controls across dashboard and status views.
+  * Add per-plugin install and delete actions with SVG icons for light and dark modes.
 
  -- Sinan <mohamedysf@bicpu.edu.in>  Wed, 16 Dec 2026 18:52:52 +0000
 
