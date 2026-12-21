@@ -567,7 +567,8 @@ class ThemeManager(QObject):
             spacing: 4px;
         }}
 
-        QPushButton#logoutButton, QPushButton#themeToggleButton {{
+        QPushButton#logoutButton, QPushButton#themeToggleButton,
+        QPushButton#deletePluginButton {{
             background-color: transparent;
             border: 1px solid transparent;
             border-radius: 6px;
@@ -576,7 +577,8 @@ class ThemeManager(QObject):
             padding: 0;
         }}
 
-        QPushButton#logoutButton:hover, QPushButton#themeToggleButton:hover {{
+        QPushButton#logoutButton:hover, QPushButton#themeToggleButton:hover,
+        QPushButton#deletePluginButton:hover {{
             background-color: {t.hover_bg};
             border-color: {t.border_standard};
         }}

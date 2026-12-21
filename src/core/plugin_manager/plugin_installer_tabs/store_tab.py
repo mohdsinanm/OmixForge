@@ -1,12 +1,14 @@
 from typing import TYPE_CHECKING
 
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QListWidget, QPushButton,
+    QWidget, QVBoxLayout, QListWidget, QListWidgetItem, QPushButton,
     QLabel, QMessageBox, QLineEdit, QHBoxLayout
 )
-from src.utils.resource import get_plugins_dir
+from src.utils.resource import get_plugins_dir, resource_path
+from src.utils.theme_manager import theme_manager
 import requests
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QSize
+from PyQt6.QtGui import QIcon
 from src.utils.logger_module.omix_logger import OmixForgeLogger
 from src.core.plugin_manager.plugin_installer_tabs.lib_imports import *
 from src.utils.constants import PLUGINS_API_URL
@@ -45,12 +47,9 @@ class StoreTab(QWidget):
         layout.addWidget(QLabel("Available plugins:"))
         layout.addWidget(self.list_widget)
 
-        # Install button
-        self.install_button = QPushButton("Install Selected Plugin")
-        self.install_button.clicked.connect(self.install_selected)
-        layout.addWidget(self.install_button)
-
         self.plugins_dir = get_plugins_dir()
+        self.install_buttons = {}
+        theme_manager.theme_changed.connect(self._refresh_install_icons)
         self.available_plugins = []       # Full list
         self.filtered_plugins = []        # Filtered by search
 
@@ -69,10 +68,56 @@ class StoreTab(QWidget):
             logger.error(f"Failed to fetch plugins: {e}")
             QMessageBox.warning(self, "Error", f"Failed to fetch plugins: {e}")
 
+    def _refresh_install_icons(self, _theme_name):
+        icon_name = (
+            "src/assets/install_dark.svg"
+            if theme_manager.is_dark()
+            else "src/assets/install.svg"
+        )
+        icon = QIcon(resource_path(icon_name))
+        for install_btn in self.install_buttons.values():
+            install_btn.setIcon(icon)
+
     def update_list(self):
-        """Update QListWidget with filtered plugins"""
+        """Update QListWidget with filtered plugins and row actions."""
         self.list_widget.clear()
-        self.list_widget.addItems(self.filtered_plugins)
+        self.install_buttons.clear()
+
+        for plugin_name in self.filtered_plugins:
+            item = QListWidgetItem(self.list_widget)
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(8, 4, 8, 4)
+
+            label = QLabel(plugin_name)
+            install_btn = QPushButton()
+            install_btn.setObjectName("deletePluginButton")
+            install_btn.setFixedSize(42, 40)
+            install_btn.setIconSize(QSize(20, 20))
+            install_btn.setIcon(QIcon(resource_path(
+                "src/assets/install_dark.svg"
+                if theme_manager.is_dark()
+                else "src/assets/install.svg"
+            )))
+            install_btn.setEnabled(not (self.plugins_dir / plugin_name).exists())
+            install_btn.setToolTip(
+                f"{plugin_name} is already installed"
+                if not install_btn.isEnabled()
+                else f"Install {plugin_name}"
+            )
+            install_btn.clicked.connect(
+                lambda checked=False, name=plugin_name: self.install_plugin(name)
+            )
+            install_btn.setAccessibleName(f"Install {plugin_name}")
+            install_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.install_buttons[plugin_name] = install_btn
+
+            row_layout.addWidget(label)
+            row_layout.addStretch()
+            row_layout.addWidget(install_btn)
+
+            item.setSizeHint(row.sizeHint())
+            self.list_widget.setItemWidget(item, row)
 
     def filter_plugins(self, text: str):
         """Filter available plugins based on search input"""
@@ -80,11 +125,7 @@ class StoreTab(QWidget):
         self.filtered_plugins = [p for p in self.available_plugins if text in p.lower()]
         self.update_list()
 
-    def install_selected(self):
-        selected = self.list_widget.currentItem()
-        if not selected:
-            return
-        plugin_name = selected.text()
+    def install_plugin(self, plugin_name: str):
         dest_file = self.plugins_dir / plugin_name
 
         if dest_file.exists():
@@ -117,8 +158,9 @@ class StoreTab(QWidget):
             if plugin.name() not in existing_names:
                 self.store.main_window.add_plugin_sidebar_item(plugin.name())
 
-            # Refresh Manage tab
+            # Refresh both plugin views
             self.store.manage_tab.refresh_installed_plugins()
+            self.update_list()
 
         except Exception as e:
             logger.error(f"Failed to install plugin {plugin_name}: {e}")

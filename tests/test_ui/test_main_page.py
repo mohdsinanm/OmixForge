@@ -16,6 +16,8 @@ from src.core.dashboard.pipeline_editor_tab.pipeline_editor import PipelineEdito
 from src.utils.widgets.filetree import FilesTreeWidget
 from src.utils.widgets import fileview as fileview_module
 from src.core.plugin_manager.plugin_page import PluginsPage
+from src.core.plugin_manager.plugin_installer_tabs.manage_tab import ManageTab
+from src.core.plugin_manager.plugin_installer_tabs.store_tab import StoreTab
 from src.core.profile_page.profile import ProfilePage
 from src.core.profile_page.startup_page import AccessModePage
 from src.core.sample.sample_page import Sample
@@ -26,6 +28,47 @@ from src.core.settings_page.settings import SettingsPage
 from src.core.status_page.results.run_results import PipelineResultsPage, PipelineDataCard as ResultsDataCard
 from src.utils.nfcore_utils import NfcoreUtils
 from src.utils.widgets.fileview import FileViewerWindow
+
+
+def test_store_tab_has_install_button_per_plugin(qtbot, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "src.core.plugin_manager.plugin_installer_tabs.store_tab.get_plugins_dir",
+        lambda: tmp_path,
+    )
+
+    store = SimpleNamespace(plugin_manager=SimpleNamespace(), main_window=SimpleNamespace())
+    tab = StoreTab(store)
+    qtbot.addWidget(tab)
+    tab.available_plugins = ["alpha.py", "beta.py"]
+    tab.filter_plugins("")
+
+    assert tab.list_widget.count() == 2
+    buttons = tab.list_widget.findChildren(QPushButton)
+    assert len(buttons) >= 2
+    assert all(button.text() == "" for button in buttons)
+    assert all(button.width() == 42 and button.height() == 40 for button in buttons)
+
+
+def test_manage_tab_has_delete_button_per_plugin(qtbot, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "src.core.plugin_manager.plugin_installer_tabs.manage_tab.get_plugins_dir",
+        lambda: tmp_path,
+    )
+    (tmp_path / "alpha.py").write_text("# alpha", encoding="utf-8")
+    (tmp_path / "beta.py").write_text("# beta", encoding="utf-8")
+
+    store = SimpleNamespace(plugin_manager=SimpleNamespace(), main_window=SimpleNamespace())
+    tab = ManageTab(store)
+    qtbot.addWidget(tab)
+    tab.refresh_installed_plugins()
+
+    assert tab.list_widget.count() == 2
+    buttons = tab.list_widget.findChildren(QPushButton, "deletePluginButton")
+    assert len(buttons) == 2
+    assert all(button.text() == "" for button in buttons)
+    assert all(button.width() == 42 and button.height() == 40 for button in buttons)
+    assert any(button.toolTip() == "Delete alpha.py" for button in buttons)
+    assert any(button.toolTip() == "Delete beta.py" for button in buttons)
 
 
 def test_plugin_sidebar_item_can_be_removed_and_readded(window, monkeypatch):
