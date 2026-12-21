@@ -40,7 +40,7 @@ def close_button_style(theme_name: Optional[str] = None) -> str:
     t = theme_manager.get_tokens(theme_name)
     return f"""
     QPushButton {{
-        color: {t.text_secondary};
+        color: {t.text_primary};
         background-color: {t.btn_default_bg};
         border: 1px solid {t.btn_default_border};
         border-radius: 6px;

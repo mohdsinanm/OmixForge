@@ -747,7 +747,7 @@ class PipelineLocal(QWidget):
 
         close_btn = QPushButton("X", parent=self.details_box)
         close_btn.setObjectName("close_pipeline_details")
-        close_btn.setStyleSheet(close_button_style())
+        close_btn.setStyleSheet(close_button_style(theme_manager.current_theme()))
         close_btn.setFixedSize(40,30)
         close_btn.clicked.connect(self._on_close_button_click)
         self.action_items_top.addStretch()
@@ -827,8 +827,10 @@ class PipelineLocal(QWidget):
         self.details_layout.addLayout(self.action_section)
         self._show_details_pane()
 
-    def _on_pipeline_action_theme_changed(self, _theme_name):
+    def _on_pipeline_action_theme_changed(self, theme_name):
         self._refresh_pipeline_action_icons()
+        for close_btn in self.details_box.findChildren(QPushButton, "close_pipeline_details"):
+            close_btn.setStyleSheet(close_button_style(theme_name))
 
     def _refresh_pipeline_action_icons(self):
         if not hasattr(self, "pipeline_action_buttons"):

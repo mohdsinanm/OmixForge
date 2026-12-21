@@ -23,8 +23,8 @@ from PyQt6.QtWidgets import (
 )
 
 from PyQt6.QtSvgWidgets import QSvgWidget
-from PyQt6.QtGui import QFont
-from PyQt6.QtCore import Qt, pyqtSignal, QTimer,  QProcess, QThread, QObject,  QRunnable, QThreadPool, pyqtSlot, QObject, pyqtSignal
+from PyQt6.QtGui import QFont, QIcon
+from PyQt6.QtCore import Qt, QSize, pyqtSignal, QTimer,  QProcess, QThread, QObject,  QRunnable, QThreadPool, pyqtSlot, QObject, pyqtSignal
 
 
 class TarDecryptSignals(QObject):
@@ -498,7 +498,7 @@ class PipelineResultsPage(QWidget):
 
         close_btn = QPushButton("X", parent=self.details_box)
         close_btn.setObjectName("close_result_details")
-        close_btn.setStyleSheet(close_button_style())
+        close_btn.setStyleSheet(close_button_style(theme_manager.current_theme()))
         close_btn.setFixedSize(40,30)
         close_btn.clicked.connect(self._on_close_button_click)
         self.action_items_top.addWidget(title)
@@ -516,8 +516,16 @@ class PipelineResultsPage(QWidget):
 
         # Actions
         actions = QHBoxLayout()
-        delete_btn = QPushButton("Delete")
-        delete_btn.setFixedSize(80, 32)
+        delete_btn = QPushButton()
+        delete_btn.setObjectName("legacyRunDeleteButton")
+        delete_btn.setFixedSize(42, 40)
+        delete_btn.setIconSize(QSize(20, 20))
+        delete_btn.setIcon(QIcon(resource_path(
+            "src/assets/delete_dark.svg" if theme_manager.is_dark()
+            else "src/assets/delete.svg"
+        )))
+        delete_btn.setToolTip("Delete run")
+        delete_btn.setAccessibleName("Delete run")
         delete_btn.clicked.connect(lambda: self.on_delete_clicked(name))
 
         decrept_btn = QPushButton("Decrypt")
@@ -742,9 +750,17 @@ class PipelineResultsPage(QWidget):
         except Exception:
             pass
 
-    def _on_theme_changed(self, _theme_name: str):
-        """Re-render cards with updated theme (lock icons, badge colors)."""
+    def _on_theme_changed(self, theme_name: str):
+        """Re-render cards and refresh open close buttons."""
         try:
+            delete_icon = resource_path(
+                "src/assets/delete_dark.svg" if theme_manager.is_dark()
+                else "src/assets/delete.svg"
+            )
+            for close_btn in self.details_box.findChildren(QPushButton, "close_result_details"):
+                close_btn.setStyleSheet(close_button_style(theme_name))
+            for delete_btn in self.details_box.findChildren(QPushButton, "legacyRunDeleteButton"):
+                delete_btn.setIcon(QIcon(delete_icon))
             self.render_cards()
         except Exception:
             pass

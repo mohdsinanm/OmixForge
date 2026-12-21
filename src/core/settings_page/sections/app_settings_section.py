@@ -8,7 +8,7 @@ class AppSettingsSection(SettingsSection):
     def __init__(self):
         super().__init__("Application Settings")
 
-        self.auto_update = QCheckBox("Enable auto updates")
+        # self.auto_update = QCheckBox("Enable auto updates")
         self.dark_mode = QCheckBox("Enable dark mode")
         self.confirm_exit = QCheckBox("Confirm before exit")
         self.mcp_enabled = QCheckBox("Enable MCP access")
@@ -17,7 +17,7 @@ class AppSettingsSection(SettingsSection):
             "Allow MCP-compatible clients to access OmixForge workflows and executions."
         )
 
-        self.layout.addWidget(self.auto_update)
+        # self.layout.addWidget(self.auto_update)
         self.layout.addWidget(self.dark_mode)
         self.layout.addWidget(self.confirm_exit)
         self.layout.addWidget(self.mcp_enabled)
@@ -58,7 +58,7 @@ class AppSettingsSection(SettingsSection):
         return {
             "theme": "dark" if self.dark_mode.isChecked() else "light",
             "dark_mode": self.dark_mode.isChecked(),
-            "auto_update": self.auto_update.isChecked(),
+            # "auto_update": self.auto_update.isChecked(),
             "confirm_exit": self.confirm_exit.isChecked(),
             "mcp_enabled": self.mcp_enabled.isChecked(),
         }
@@ -74,6 +74,6 @@ class AppSettingsSection(SettingsSection):
         self.dark_mode.setChecked(saved_theme == "dark")
         self.dark_mode.blockSignals(False)
 
-        self.auto_update.setChecked(bool(data.get("auto_update", False)))
+        # self.auto_update.setChecked(bool(data.get("auto_update", False)))
         self.confirm_exit.setChecked(bool(data.get("confirm_exit", False)))
         self.mcp_enabled.setChecked(bool(data.get("mcp_enabled", True)))

@@ -1,6 +1,7 @@
 
 from pathlib import Path
 from src.assets.stylesheet import close_button_style
+from src.utils.theme_manager import theme_manager
 from src.utils.logger_module.omix_logger import OmixForgeLogger
 from src.utils.constants import PIPELINE_DIR, CONFIG_FILE, RUN_CARD_HEIGHT
 from src.utils.fileops.file_handle import list_files_in_directory, json_read, file_exists
@@ -51,6 +52,7 @@ class PipelineEditorTab(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        theme_manager.theme_changed.connect(self._on_editor_theme_changed)
 
         self.pipeline_runs = []
         self.files_tree_window = None
@@ -173,7 +175,7 @@ class PipelineEditorTab(QWidget):
 
         close_btn = QPushButton("X", parent=self.details_box)
         close_btn.setObjectName("close_result_details")
-        close_btn.setStyleSheet(close_button_style())
+        close_btn.setStyleSheet(close_button_style(theme_manager.current_theme()))
         close_btn.setFixedSize(40,30)
         close_btn.clicked.connect(self._on_close_button_click)
         self.action_items_top.addWidget(title)
@@ -187,6 +189,10 @@ class PipelineEditorTab(QWidget):
 
         # Actions
         self._show_details_pane()
+
+    def _on_editor_theme_changed(self, theme_name):
+        for close_btn in self.details_box.findChildren(QPushButton, "close_result_details"):
+            close_btn.setStyleSheet(close_button_style(theme_name))
 
     def _show_details_pane(self):
         self.details_box.show()
