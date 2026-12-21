@@ -108,6 +108,42 @@ def test_workflow_discovery_and_parameter_schema_are_confined(tmp_path):
         service.inspect_workflow("../outside")
 
 
+def test_workflow_discovery_supports_nextflow_repo_clone_layout(tmp_path):
+    pipeline_dir = tmp_path / ".nextflow" / "assets" / ".repos" / "nf-core"
+    workflow_root = pipeline_dir / "demo"
+    clone = workflow_root / "clones" / "revision-hash"
+    clone.mkdir(parents=True)
+    (clone / "main.nf").write_text("workflow { }\n", encoding="utf-8")
+    (clone / "nextflow_schema.json").write_text(
+        json.dumps(
+            {
+                "name": "demo",
+                "description": "Cached demo pipeline",
+                "type": "object",
+                "properties": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (pipeline_dir / "incomplete").mkdir()
+
+    service = MCPService(
+        pipeline_dir=pipeline_dir,
+        run_dir=tmp_path / "runs",
+        pipeline_runs_dir=tmp_path / "data" / "pipeline_runs",
+        config_dir=tmp_path / "config" / "mcp_workflow_configs",
+        settings_file=tmp_path / "app.config",
+    )
+
+    workflows = service.list_workflows()
+
+    assert [workflow["workflow_id"] for workflow in workflows] == ["demo"]
+    assert service.inspect_workflow("demo")["metadata"]["description"] == (
+        "Cached demo pipeline"
+    )
+    assert service._workflow_reference(workflow_root) == "nf-core/demo"
+
+
 def test_validation_rejects_bad_schema_values_secrets_and_external_paths(tmp_path):
     service, workflow_dir, *_ = _service(tmp_path)
     sample_sheet = workflow_dir / "samples.csv"
@@ -289,10 +325,14 @@ def test_execution_log_symlink_cannot_expose_private_run_logs(tmp_path):
         service.get_execution_logs("public-alias.txt")
 
 
-def test_launch_uses_argv_and_persists_execution_metadata(tmp_path, monkeypatch):
+@pytest.mark.parametrize("frozen", [False, True])
+def test_launch_uses_argv_and_persists_execution_metadata(
+    tmp_path, monkeypatch, frozen
+):
     service, workflow_dir, run_dir, logs_dir, _ = _service(
         tmp_path, allow_config_write=True, allow_execution=True
     )
+    monkeypatch.setattr(sys, "frozen", frozen, raising=False)
     config = service.create_workflow_config(
         "rnaseq", "Run test", {"input": str(workflow_dir / "samples.csv")}
     )
@@ -333,8 +373,21 @@ def test_launch_uses_argv_and_persists_execution_metadata(tmp_path, monkeypatch)
     assert metadata["workflow_id"] == "rnaseq"
     assert metadata["encrypted"] is False
     assert metadata["access_mode"] == "public"
-    assert launched["command"][2] == "src.core.mcp.runner"
-    assert launched["command"][7:14] == [
+    params_path = run_dir / Path(result["execution_id"]).stem / "params.json"
+    published_params = json.loads(params_path.read_text(encoding="utf-8"))
+    assert Path(published_params["outdir"]).parent == run_dir
+    assert Path(published_params["outdir"]).name == Path(result["execution_id"]).stem
+    runner_entrypoint = (
+        ["--mcp-runner"]
+        if frozen
+        else ["-m", "src.core.mcp.runner"]
+    )
+    assert launched["command"][: 1 + len(runner_entrypoint)] == [
+        sys.executable,
+        *runner_entrypoint,
+    ]
+    command_offset = 1 + len(runner_entrypoint)
+    assert launched["command"][command_offset + 4 : command_offset + 11] == [
         "run",
         "nf-core/rnaseq",
         "-revision",
@@ -343,6 +396,7 @@ def test_launch_uses_argv_and_persists_execution_metadata(tmp_path, monkeypatch)
         "docker",
         "-params-file",
     ]
+    assert launched["kwargs"]["env"]["NXF_OFFLINE"] == "1"
     assert launched["start_signal"] == b"start\n"
     assert (logs_dir / result["execution_id"]).is_file()
 
@@ -579,3 +633,26 @@ def test_app_entrypoint_dispatches_mcp_mode_before_starting_ui(monkeypatch):
     app_entrypoint.main()
 
     assert observed_args["args"] == ["--allow-execution"]
+
+
+def test_app_entrypoint_dispatches_mcp_runner_before_starting_ui(monkeypatch):
+    app_entrypoint = importlib.import_module("src.__main__")
+    runner = importlib.import_module("src.core.mcp.runner")
+    observed_args = {}
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["omixforge", "--mcp-runner", "run.log", "run.exit", "--", "nextflow"],
+    )
+
+    def fake_runner_main(args):
+        observed_args["args"] = args
+        return 7
+
+    monkeypatch.setattr(runner, "main", fake_runner_main)
+
+    with pytest.raises(SystemExit) as error:
+        app_entrypoint.main()
+
+    assert error.value.code == 7
+    assert observed_args["args"] == ["run.log", "run.exit", "--", "nextflow"]

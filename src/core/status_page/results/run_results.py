@@ -462,6 +462,22 @@ class PipelineResultsPage(QWidget):
         return "Unknown"
 
 
+    def _get_result_directory(self, name: str) -> Path:
+        launch_dir = Path(self.RUN_DIR) / name
+        params_path = launch_dir / "params.json"
+
+        try:
+            params = json_read(params_path)
+            outdir = params.get("outdir") if isinstance(params, dict) else None
+            if outdir:
+                result_dir = Path(outdir)
+                if result_dir.is_dir():
+                    return result_dir
+        except (OSError, TypeError, ValueError):
+            pass
+
+        return launch_dir
+
     def on_card_clicked(self, name: str):
         """Open file tree window + show delete action"""
         if name not in self.pipeline_runs:
@@ -496,7 +512,7 @@ class PipelineResultsPage(QWidget):
             notice.setWordWrap(True)
             self.details_layout.addWidget(notice)
         else:
-            self.open_files_tree(Path(self.RUN_DIR) / name)
+            self.open_files_tree(self._get_result_directory(name))
 
         # Actions
         actions = QHBoxLayout()

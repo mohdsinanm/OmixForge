@@ -140,10 +140,7 @@ class MCPService:
             workflow_path = path.resolve()
             if not workflow_path.is_relative_to(root):
                 continue
-            if not (
-                (workflow_path / "main.nf").is_file()
-                or (workflow_path / "nextflow_schema.json").is_file()
-            ):
+            if not self._has_workflow_source(workflow_path):
                 continue
             workflow_id = workflow_path.relative_to(root).as_posix()
             workflows.append(
@@ -154,6 +151,30 @@ class MCPService:
                 }
             )
         return workflows
+
+    @staticmethod
+    def _has_workflow_source(workflow_path: Path) -> bool:
+        if (
+            (workflow_path / "main.nf").is_file()
+            or (workflow_path / "nextflow_schema.json").is_file()
+        ):
+            return True
+
+        clones_dir = workflow_path / "clones"
+        if clones_dir.is_symlink() or not clones_dir.is_dir():
+            return False
+        for clone in clones_dir.iterdir():
+            if clone.is_symlink() or not clone.is_dir():
+                continue
+            resolved_clone = clone.resolve()
+            if not resolved_clone.is_relative_to(workflow_path.resolve()):
+                continue
+            if (
+                (resolved_clone / "main.nf").is_file()
+                or (resolved_clone / "nextflow_schema.json").is_file()
+            ):
+                return True
+        return False
 
     def inspect_workflow(self, workflow_id: str) -> dict[str, Any]:
         workflow_path = self._workflow_path(workflow_id)
@@ -372,11 +393,6 @@ class MCPService:
         execution_parameters = self._normalize_workspace_paths(
             config["workflow_id"], config["parameters"]
         )
-        validation = self.validate_workflow_config(
-            config["workflow_id"], execution_parameters
-        )
-        if not validation["valid"]:
-            raise ValueError(f"Invalid workflow configuration: {validation['errors']}")
 
         workflow_path = self._workflow_path(config["workflow_id"])
         workflow_ref = self._workflow_reference(workflow_path)
@@ -384,6 +400,14 @@ class MCPService:
         stem = f"{workflow_path.name}_{timestamp}"
         execution_id = f"{stem}.txt"
         execution_dir = self.run_dir / stem
+        execution_parameters["outdir"] = str(execution_dir)
+
+        validation = self.validate_workflow_config(
+            config["workflow_id"], execution_parameters
+        )
+        if not validation["valid"]:
+            raise ValueError(f"Invalid workflow configuration: {validation['errors']}")
+
         log_path = self.pipeline_runs_dir / execution_id
         exit_path = execution_dir / "omixforge-run.exit"
         metadata_path = execution_dir / "omixforge-run.json"
@@ -394,10 +418,14 @@ class MCPService:
         self._write_private_json(params_path, execution_parameters)
         self._write_private_text(log_path, f"Running pipeline: {config['workflow_id']}\n")
 
+        runner_entrypoint = (
+            ["--mcp-runner"]
+            if getattr(sys, "frozen", False)
+            else ["-m", "src.core.mcp.runner"]
+        )
         command = [
             sys.executable,
-            "-m",
-            "src.core.mcp.runner",
+            *runner_entrypoint,
             str(log_path),
             str(exit_path),
             "--",
@@ -415,6 +443,8 @@ class MCPService:
             log_path,
             os.O_WRONLY | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0),
         )
+        runner_env = os.environ.copy()
+        runner_env["NXF_OFFLINE"] = "1"
         with os.fdopen(log_descriptor, "a", encoding="utf-8") as runner_output:
             process = subprocess.Popen(
                 command,
@@ -424,6 +454,7 @@ class MCPService:
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
                 close_fds=True,
+                env=runner_env,
             )
         metadata = {
             "run_name": execution_id,
@@ -550,8 +581,7 @@ class MCPService:
     def _workflow_reference(self, workflow_path: Path) -> str:
         root = self.pipeline_dir.resolve()
         relative = workflow_path.relative_to(root).as_posix()
-        assets_dir = root.parent
-        if assets_dir.name == "assets":
+        if root.parent.name in {"assets", ".repos"}:
             return f"{root.name}/{relative}"
         return str(workflow_path)
 

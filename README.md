@@ -53,7 +53,10 @@ enabled for compatibility.
          "type": "stdio",
          "command": "omixforge",
          "args": ["--mcp"],
-         "cwd": "${workspaceFolder}"
+         "cwd": "${workspaceFolder}",
+         "env": {
+           "TMPDIR": "/var/tmp"
+         }
        }
      }
    }
@@ -61,7 +64,9 @@ enabled for compatibility.
 
 4. In VS Code, start the `omixforge` MCP server from the MCP server controls.
    The server uses local stdio; no separate MCP executable, repository checkout,
-   Poetry environment, or network listener is required.
+   Poetry environment, or network listener is required. `/var/tmp` gives the
+   one-file executable disk-backed space for startup extraction, avoiding a
+   small or full `/tmp` tmpfs.
 
 The server is read-only by default. To permit configuration changes or
 workflow runs, add `--allow-config-write` and/or `--allow-execution` to the

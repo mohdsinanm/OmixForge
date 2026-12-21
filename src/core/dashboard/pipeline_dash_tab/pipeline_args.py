@@ -127,6 +127,13 @@ class PipelineArgsDialog(QDialog):
         self.submit_to_server_checkbox.stateChanged.connect(self.on_submit_to_server_toggled)
         layout.addWidget(self.submit_to_server_checkbox)
 
+        self.offline_mode_checkbox = QCheckBox(
+            "Run in offline mode (use cached nf-core configs)"
+        )
+        self.offline_mode_checkbox.setObjectName("offlineModeCheckbox")
+        self.offline_mode_checkbox.setChecked(True)
+        layout.addWidget(self.offline_mode_checkbox)
+
         layout.addWidget(QLabel("Select SSH Server:"))
         self.server_selector = QComboBox()
         self.server_selector.setEnabled(False)
@@ -350,6 +357,7 @@ class PipelineArgsDialog(QDialog):
 
         # server submit options
         config["submit_to_server"] = self.submit_to_server_checkbox.isChecked()
+        config["offline_mode"] = self.offline_mode_checkbox.isChecked()
         if config["submit_to_server"] and self.server_selector.currentText():
             server_name = self.server_selector.currentText()
             config["ssh_server"] = next((s for s in self.server_list if s.get("name") == server_name), None)

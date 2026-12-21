@@ -1,0 +1,13 @@
+{
+  "servers": {
+    "omixforge": {
+      "type": "stdio",
+      "command": "omixforge",
+      "args": ["--mcp", "--allow-config-write", "--allow-execution"],
+      "env": {
+        "TMPDIR": "/home/sinan/.cache/omixforge-tmp"
+      },
+      "cwd": "${workspaceFolder}",
+    }
+  }
+}

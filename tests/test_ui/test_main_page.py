@@ -1,4 +1,5 @@
 import json
+import os
 from types import SimpleNamespace
 
 from PyQt6.QtCore import QPoint, Qt
@@ -574,6 +575,44 @@ def test_public_pipeline_logout_keeps_existing_choices(window, monkeypatch):
 
     assert logout_calls
     assert not cancel_calls
+
+
+def test_ui_nextflow_environment_enables_offline_mode(monkeypatch):
+    import src.core.dashboard.pipeline_dash_tab.local_pipeline as local_pipeline_module
+
+    monkeypatch.delenv("NXF_OFFLINE", raising=False)
+    monkeypatch.setenv("OMIXFORGE_TEST_ENV", "preserved")
+    environment = local_pipeline_module._nextflow_environment()
+
+    assert environment["NXF_OFFLINE"] == "1"
+    assert environment["OMIXFORGE_TEST_ENV"] == "preserved"
+    assert "NXF_OFFLINE" not in os.environ
+
+    monkeypatch.setenv("NXF_OFFLINE", "1")
+    online_environment = local_pipeline_module._nextflow_environment(False)
+    assert "NXF_OFFLINE" not in online_environment
+    assert os.environ["NXF_OFFLINE"] == "1"
+
+    assert local_pipeline_module._pipeline_parameters(
+        {"input": "samples.csv", "offline_mode": False}
+    ) == {"input": "samples.csv"}
+
+
+def test_pipeline_args_dialog_defaults_to_offline_mode(qtbot, monkeypatch, tmp_path):
+    import src.core.dashboard.pipeline_dash_tab.pipeline_args as pipeline_args_module
+
+    monkeypatch.setattr(pipeline_args_module, "json_read", lambda _path: {})
+    dialog = pipeline_args_module.PipelineArgsDialog(
+        "nf-core/demo",
+        str(tmp_path),
+        {"local path": str(tmp_path)},
+    )
+    qtbot.addWidget(dialog)
+
+    assert dialog.offline_mode_checkbox.isChecked()
+    assert dialog.get_config()["offline_mode"] is True
+    dialog.offline_mode_checkbox.setChecked(False)
+    assert dialog.get_config()["offline_mode"] is False
 
 
 def test_pipeline_schema_is_found_in_nextflow_clone(tmp_path):

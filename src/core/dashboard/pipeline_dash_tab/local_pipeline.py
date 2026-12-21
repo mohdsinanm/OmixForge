@@ -34,6 +34,19 @@ from src.core.status_page.run_state import pid_is_running, process_start_token
 logger = OmixForgeLogger.get_logger()
 
 
+def _nextflow_environment(offline_mode: bool = True) -> dict[str, str]:
+    environment = os.environ.copy()
+    if offline_mode:
+        environment["NXF_OFFLINE"] = "1"
+    else:
+        environment.pop("NXF_OFFLINE", None)
+    return environment
+
+
+def _pipeline_parameters(config: dict) -> dict:
+    return {key: value for key, value in config.items() if key != "offline_mode"}
+
+
 class PipelineInfoWorker(QObject):
     """Worker thread to fetch pipeline info without blocking UI."""
     
@@ -1199,7 +1212,7 @@ class PipelineLocal(QWidget):
             # Write config to JSON file in run directory
             config_file = f"{run_dir}/params.json"
             with open(config_file, 'w') as f:
-                json.dump(config, f, indent=2)
+                json.dump(_pipeline_parameters(config), f, indent=2)
             
             write_to_file(f"{self.PIPELINES_RUNS}/{run_name}", f"Running pipeline: {pipeline}\n")
             write_to_file(f"{self.PIPELINES_RUNS}/{run_name}", f"Config: {json.dumps(config, indent=2)}\n")
@@ -1236,6 +1249,7 @@ class PipelineLocal(QWidget):
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
                 close_fds=True,
+                env=_nextflow_environment(config.get("offline_mode", True)),
             )
 
             metadata = {
@@ -1666,7 +1680,7 @@ class RemotePipelineWorker(QObject):
             ensure_directory([str(self.run_dir), self.pipelines_runs_dir])
             config_file = f"{self.run_dir}/params.json"
             with open(config_file, 'w') as f:
-                json.dump(self.config, f, indent=2)
+                json.dump(_pipeline_parameters(self.config), f, indent=2)
 
             # Create initial log file
             local_log = f"{self.pipelines_runs_dir}/{self.run_name}"
@@ -1821,7 +1835,7 @@ except Exception as e:
             append_to_file(local_log, "Copying pipeline config...\n")
             # rewrite config with updated paths and copy to remote
             with open(config_file, 'w') as f:
-                json.dump(self.config, f, indent=2)
+                json.dump(_pipeline_parameters(self.config), f, indent=2)
             if port is None:
                 proc = subprocess.run(["scp", "-i", key_path, config_file, f"{user}@{host}:{remote_base}/params.json"], 
                                     capture_output=True, text=True)
@@ -1896,7 +1910,12 @@ except Exception as e:
             # run pipeline remotely and save remote logs
             remote_log = f"{remote_base}/run.log"
             selected_revision = self.config.get("rev", "master")
-            nextflow_cmd = f"cd {remote_base} && bash -l -c 'nextflow run {self.pipeline} -revision {selected_revision} -profile docker -params-file params.json > run.log 2>&1'"
+            offline_command = (
+                "export NXF_OFFLINE=1"
+                if self.config.get("offline_mode", True)
+                else "unset NXF_OFFLINE"
+            )
+            nextflow_cmd = f"cd {remote_base} && bash -l -c '{offline_command}; nextflow run {self.pipeline} -revision {selected_revision} -profile docker -params-file params.json > run.log 2>&1'"
             
             # Start the pipeline process
             if port is None:
