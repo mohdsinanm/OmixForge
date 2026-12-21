@@ -59,7 +59,7 @@ class PipelineCard(QFrame):
             lambda checked: self.selection_changed.emit(self.name, checked)
         )
         name_row.addWidget(self.selection_checkbox)
-        self._name_label = QLabel(name)
+        self._name_label = QLabel(name.removesuffix(".txt"))
         self._name_label.setObjectName("pipelineCardName")
         name_row.addWidget(self._name_label)
         name_row.addStretch()

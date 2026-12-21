@@ -106,6 +106,8 @@ def test_status_page_selects_multiple_runs(qtbot, monkeypatch):
     ]
     assert all(card.height() == 90 for card in cards)
     assert all(card.selection_checkbox.isHidden() for card in cards)
+    assert cards[0]._name_label.text() == "first"
+    assert cards[0].name == "first.txt"
 
     page.selection_toolbar.selection_mode_toggle.setChecked(True)
     page.selection_toolbar.select_all_button.click()
