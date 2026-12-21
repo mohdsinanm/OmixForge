@@ -1,6 +1,6 @@
 [project]
 name = "omixforge"
-version = "2.0.2"
+version = "2.0.3"
 description = ""
 authors = [
     {name = "mohdsinanm",email = "mohamedysf@bicpu.edu.in"}
@@ -19,6 +19,8 @@ dependencies = [
     "biopython (>=1.86,<2.0)",
     "pandas (>=2.3.3,<3.0.0)",
     "requests (>=2.31.0,<3.0.0)",
+    "mcp (>=1.12,<2)",
+    "jsonschema (>=4.25,<5)",
 ]
 
 [project.scripts]
@@ -27,6 +29,9 @@ omixforge = "src.__main__:main"
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
+
+[tool.poetry]
+packages = [{ include = "src" }]
 
 [dependency-groups]
 dev = [

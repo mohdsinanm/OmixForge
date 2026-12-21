@@ -611,6 +611,19 @@ class MainWindow(QMainWindow):
 
 
 def main():
+    if "--mcp-runner" in sys.argv[1:]:
+        sys.argv.remove("--mcp-runner")
+        from src.core.mcp.runner import main as runner_main
+
+        raise SystemExit(runner_main(sys.argv[1:]))
+
+    if "--mcp" in sys.argv[1:]:
+        sys.argv.remove("--mcp")
+        from src.core.mcp.server import main as mcp_main
+
+        mcp_main()
+        return
+
     if os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"):
         QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseSoftwareOpenGL)
 

@@ -421,6 +421,20 @@ class TestPluginThemeHook:
 # ---------------------------------------------------------------------------
 
 class TestAppSettingsSection:
+    def test_mcp_setting_is_enabled_by_default_and_persisted(self, qapp):
+        from src.core.settings_page.sections.app_settings_section import AppSettingsSection
+
+        section = AppSettingsSection()
+        assert section.mcp_enabled.isChecked() is True
+
+        section.mcp_enabled.setChecked(False)
+        settings = section.get_settings()
+        assert settings["mcp_enabled"] is False
+
+        restored = AppSettingsSection()
+        restored.load_settings(settings)
+        assert restored.mcp_enabled.isChecked() is False
+
     def test_dark_mode_checkbox_reflects_current_theme(self, qapp):
         from src.utils.theme_manager import theme_manager
         from src.core.settings_page.sections.app_settings_section import AppSettingsSection

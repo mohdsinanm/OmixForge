@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from typing import List
@@ -112,14 +113,19 @@ class PluginManager:
         self.loaded_plugins.clear()
 
     def get_plugins_dir(self) -> Path:
-        """Get or create the plugins directory path.
-        
-        Returns
-        -------
-        Path
-            Path object to the plugins directory.
-        """
+        """Get or create the plugins directory configured in app settings."""
+        from src.utils.constants import CONFIG_FILE
+
         plugins = PLUGIN_DIR
+        try:
+            with CONFIG_FILE.open("r", encoding="utf-8") as config_file:
+                app_config = json.load(config_file)
+            configured = app_config.get("folders", {}).get("PLUGIN_DIR")
+            if configured:
+                plugins = Path(configured).expanduser()
+        except (OSError, json.JSONDecodeError, AttributeError):
+            pass
+
         plugins.mkdir(parents=True, exist_ok=True)
         return plugins
     def _on_theme_changed(self, theme_name: str):

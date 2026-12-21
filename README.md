@@ -27,7 +27,79 @@ OmixForge comes packed with features to streamline your bioinformatics workflows
 -   **Plugin Store**: Browse and install plugins to add new tools or visualizations.
 - Refer the repo Please refer this repo for more details [OmixForge-plugins](https://github.com/mohdsinanm/OmixForge-plugins)
 
+### Model Context Protocol (MCP)
+OmixForge provides a local stdio MCP server for compatible AI clients. The server
+can discover and inspect installed workflows, read their parameter schemas,
+validate and manage saved MCP configurations, and inspect public execution
+history and logs.
+
+MCP access can be enabled or disabled in **Settings → Application Settings**.
+The setting takes effect immediately for connected clients and is checked when
+the MCP server starts. Existing settings without an MCP preference remain
+enabled for compatibility.
+
+#### VS Code setup
+
+1. Install OmixForge from the Debian package and make sure `omixforge` is
+   available on your `PATH`.
+2. Open **Settings → Application Settings** in OmixForge and enable **MCP
+   access**. Click **Save**.
+3. Add the following to `.vscode/mcp.json` in your VS Code workspace:
+
+   ```json
+   {
+     "servers": {
+       "omixforge": {
+         "type": "stdio",
+         "command": "omixforge",
+         "args": ["--mcp"],
+         "cwd": "${workspaceFolder}",
+         "env": {
+           "TMPDIR": "/var/tmp"
+         }
+       }
+     }
+   }
+   ```
+
+4. In VS Code, start the `omixforge` MCP server from the MCP server controls.
+   The server uses local stdio; no separate MCP executable, repository checkout,
+   Poetry environment, or network listener is required. `/var/tmp` gives the
+   one-file executable disk-backed space for startup extraction, avoiding a
+   small or full `/tmp` tmpfs.
+
+The server is read-only by default. To permit configuration changes or
+workflow runs, add `--allow-config-write` and/or `--allow-execution` to the
+`args` array. For example:
+
+```json
+"args": ["--mcp", "--allow-config-write", "--allow-execution"]
+```
+
+Both operations still require interactive approval from an MCP client that
+supports elicitation. When running OmixForge from source, use
+`poetry run omixforge --mcp` instead of the installed `omixforge` command.
+
+Available tools include `list_workflows`, `inspect_workflow`,
+`read_workflow_config_file`, `get_workflow_parameters`,
+`get_workflow_config`, `list_workflow_configs`,
+`validate_workflow_config`, `create_workflow_config`,
+`update_workflow_config`, `run_workflow`, `list_executions`,
+`get_execution_status`, and `get_execution_logs`.
+
+Workflow configuration files are stored under OmixForge's application config
+directory with owner-only permissions. MCP tools restrict workflow access to
+the configured pipeline directory, execution logs to the configured runs
+directory, omit private/encrypted runs, redact common credential patterns, and
+bound log output. MCP-launched workflows are always marked as public-mode runs;
+private run files and paths resolving into private runs are rejected, and
+configurations referencing them are hidden. MCP never decrypts private data.
+Configuration parameter names that appear to contain secrets are rejected.
+Plugins can register additional MCP tools through the server's
+`plugin_registrars` extension hook; plugins are not exposed automatically.
+
 ### Access Modes
+
 -   **Public Mode**: Use without restrictions for general pipeline execution.
 -   **Private Mode**: Secure access for sensitive environments (requires configuration).
 

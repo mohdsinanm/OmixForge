@@ -1,9 +1,46 @@
+import os
 import re
 import json
 from pathlib import Path
 
 
 _EXIT_CODE_PATTERN = re.compile(r"<<exit-code:([^>]+)>>", re.IGNORECASE)
+
+
+def process_start_token(pid):
+    """Return Linux /proc start time so callers can guard against PID reuse."""
+    try:
+        stat = Path(f"/proc/{int(pid)}/stat").read_text()
+        fields_after_name = stat[stat.rfind(")") + 1:].split()
+        return fields_after_name[19]
+    except (OSError, IndexError, ValueError, TypeError):
+        return None
+
+
+def pid_is_running(pid, start_token=None) -> bool:
+    """Check that a process exists and, when available, still has the same PID identity."""
+    if not pid:
+        return False
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    except (OSError, ValueError, TypeError):
+        return False
+
+    try:
+        stat = Path(f"/proc/{int(pid)}/stat").read_text()
+        fields_after_name = stat[stat.rfind(")") + 1:].split()
+        if fields_after_name[0] == "Z":
+            return False
+        current_token = fields_after_name[19]
+    except OSError:
+        return True
+    except (IndexError, ValueError, TypeError):
+        return False
+    return current_token == start_token if start_token is not None else True
 
 
 def classify_run_log(log_content: str) -> str:

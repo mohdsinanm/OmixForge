@@ -9,6 +9,7 @@ from src.utils.fileops.file_handle import list_files_in_directory, read_from_fil
 from src.core.status_page.run_state import classify_run_log, is_private_run, is_run_active
 from src.core.status_page.run_management import BatchRunWorker, RunSelectionToolbar
 from src.utils.theme_manager import theme_manager
+from src.utils.resource import resource_path
 
 logger = OmixForgeLogger.get_logger()
 
@@ -17,8 +18,8 @@ from PyQt6.QtWidgets import (
     QHBoxLayout, QGridLayout, QPushButton, QApplication, QSplitter,
     QCheckBox, QMessageBox, QProgressDialog
 )
-from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QThreadPool
-from PyQt6.QtGui import QFont
+from PyQt6.QtCore import Qt, QSize, pyqtSignal, QTimer, QThreadPool
+from PyQt6.QtGui import QFont, QIcon
 
 from src.core.dashboard.pipeline_dash_tab.local_pipeline import PipelineLocal
 
@@ -59,7 +60,7 @@ class PipelineCard(QFrame):
             lambda checked: self.selection_changed.emit(self.name, checked)
         )
         name_row.addWidget(self.selection_checkbox)
-        self._name_label = QLabel(name)
+        self._name_label = QLabel(name.removesuffix(".txt"))
         self._name_label.setObjectName("pipelineCardName")
         name_row.addWidget(self._name_label)
         name_row.addStretch()
@@ -469,7 +470,7 @@ class PipelineRunStatus(QWidget):
 
         close_btn = QPushButton("X", parent=self.details_box)
         close_btn.setObjectName("close_status_details")
-        close_btn.setStyleSheet(close_button_style())
+        close_btn.setStyleSheet(close_button_style(theme_manager.current_theme()))
         close_btn.setFixedSize(40,30)
         close_btn.clicked.connect(self._on_close_button_click)
 
@@ -517,9 +518,16 @@ class PipelineRunStatus(QWidget):
                 QLabel("Cancel this run before deleting it.", parent=self.details_box)
             )
         else:
-            delete_btn = QPushButton("Delete", parent=self.details_box)
+            delete_btn = QPushButton(parent=self.details_box)
             delete_btn.setObjectName("legacyRunDeleteButton")
-            delete_btn.setFixedSize(80, 32)
+            delete_btn.setFixedSize(42, 40)
+            delete_btn.setIconSize(QSize(20, 20))
+            delete_btn.setIcon(QIcon(resource_path(
+                "src/assets/delete_dark.svg" if theme_manager.is_dark()
+                else "src/assets/delete.svg"
+            )))
+            delete_btn.setToolTip("Delete run")
+            delete_btn.setAccessibleName("Delete run")
             delete_btn.clicked.connect(lambda: self.on_delete_clicked(name))
             action_section.addWidget(delete_btn)
         self.details_layout.addLayout(action_section)
@@ -610,9 +618,17 @@ class PipelineRunStatus(QWidget):
         except Exception:
             pass
 
-    def _on_theme_changed(self, _theme_name: str):
-        """Re-render cards with the new theme colors."""
+    def _on_theme_changed(self, theme_name: str):
+        """Re-render cards and refresh open close buttons."""
         try:
+            delete_icon = resource_path(
+                "src/assets/delete_dark.svg" if theme_manager.is_dark()
+                else "src/assets/delete.svg"
+            )
+            for close_btn in self.details_box.findChildren(QPushButton, "close_status_details"):
+                close_btn.setStyleSheet(close_button_style(theme_name))
+            for delete_btn in self.details_box.findChildren(QPushButton, "legacyRunDeleteButton"):
+                delete_btn.setIcon(QIcon(delete_icon))
             self.render_cards()
         except Exception:
             pass

@@ -1,10 +1,13 @@
 from typing import TYPE_CHECKING
 
+from PyQt6.QtCore import Qt, QSize
+from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QListWidget, QPushButton,
-    QLabel, QMessageBox,
+    QWidget, QVBoxLayout, QHBoxLayout, QListWidget,
+    QListWidgetItem, QPushButton, QLabel, QMessageBox,
 )
-from src.utils.resource import get_plugins_dir
+from src.utils.resource import get_plugins_dir, resource_path
+from src.utils.theme_manager import theme_manager
 from src.core.plugin_manager.manager import PluginManager
 from src.utils.logger_module.omix_logger import OmixForgeLogger
 from pathlib import Path
@@ -37,25 +40,59 @@ class ManageTab(QWidget):
         layout.addWidget(QLabel("Installed plugins:"))
         layout.addWidget(self.list_widget)
 
-        remove_btn = QPushButton("Remove Selected Plugin")
-        remove_btn.clicked.connect(self.remove_selected)
-        layout.addWidget(remove_btn)
-
         self.plugins_dir = get_plugins_dir()
+        self.delete_buttons = {}
+        theme_manager.theme_changed.connect(self._refresh_delete_icons)
+
+    def _refresh_delete_icons(self, _theme_name):
+        icon_name = (
+            "src/assets/delete_dark.svg"
+            if theme_manager.is_dark()
+            else "src/assets/delete.svg"
+        )
+        icon = QIcon(resource_path(icon_name))
+        for delete_btn in self.delete_buttons.values():
+            delete_btn.setIcon(icon)
 
     def refresh_installed_plugins(self):
         """Refresh the list of installed plugins in the manage tab."""
         self.list_widget.clear()
-        installed = [f.name for f in self.plugins_dir.glob("*.py")]
-        self.list_widget.addItems(installed)
+        self.delete_buttons.clear()
+        installed = sorted(f.name for f in self.plugins_dir.glob("*.py"))
 
-    def remove_selected(self):
-        """Remove the selected plugin from the installed plugins list."""
-        selected = self.list_widget.currentItem()
-        if not selected:
-            return
+        for file_name in installed:
+            item = QListWidgetItem(self.list_widget)
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(8, 4, 8, 4)
 
-        file_name = selected.text() 
+            label = QLabel(file_name)
+            delete_btn = QPushButton()
+            delete_btn.setObjectName("deletePluginButton")
+            delete_btn.setFixedSize(42, 40)
+            delete_btn.setIcon(QIcon(resource_path(
+                "src/assets/delete_dark.svg"
+                if theme_manager.is_dark()
+                else "src/assets/delete.svg"
+            )))
+            delete_btn.setIconSize(QSize(20, 20))
+            delete_btn.setToolTip(f"Delete {file_name}")
+            delete_btn.setAccessibleName(f"Delete {file_name}")
+            delete_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.delete_buttons[file_name] = delete_btn
+            delete_btn.clicked.connect(
+                lambda checked=False, name=file_name: self.remove_plugin(name)
+            )
+
+            row_layout.addWidget(label)
+            row_layout.addStretch()
+            row_layout.addWidget(delete_btn)
+
+            item.setSizeHint(row.sizeHint())
+            self.list_widget.setItemWidget(item, row)
+
+    def remove_plugin(self, file_name: str):
+        """Remove one plugin file and unload it from the running app."""
         plugin_file = self.plugins_dir / file_name
 
         if not plugin_file.exists():

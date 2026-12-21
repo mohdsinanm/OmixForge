@@ -1,5 +1,5 @@
 APP_NAME = omixforge
-VERSION ?= 2.0.2
+VERSION ?= 2.0.3
 ARCH = amd64
 BUILD_DIR = $(APP_NAME)_$(VERSION)_$(ARCH)
 ENTRY_POINT = src/__main__.py
@@ -9,6 +9,8 @@ ICON_NAME = $(APP_NAME).png
 ICON_SOURCE = src/assets/$(ICON_NAME)
 VERSION_SCRIPT = python3 scripts/sync_version.py
 ASSET_ARGS = $(shell find src/assets -type f ! -name '*.py' ! -name '*.pyc' ! -path '*/__pycache__/*' -printf '--add-data "%p:%h" ')
+PLUGIN_ARGS = --collect-all matplotlib --collect-all numpy
+POETRY_PYTHON = $(shell poetry env info -p)/bin/python3
 
 .PHONY: all clean build-deb build-bin sync-version release
 
@@ -21,8 +23,9 @@ release: sync-version
 	@$(VERSION_SCRIPT) --release "Release $(VERSION)" "$(VERSION)"
 
 build-bin: sync-version
-	@echo "Building PyInstaller executable..."
-	poetry run pyinstaller --name $(BIN_NAME) --onefile --noconsole $(ENTRY_POINT) $(ASSET_ARGS)
+	@echo "Building PyInstaller executable with $(POETRY_PYTHON)..."
+	rm -rf build dist
+	$(POETRY_PYTHON) -m PyInstaller --clean --name $(BIN_NAME) --onefile --noconsole $(ENTRY_POINT) $(ASSET_ARGS) $(PLUGIN_ARGS)
 	@echo "Executable built at dist/$(BIN_NAME)"
 	split -b 80M dist/omixforge dist/omixforge.part.
 

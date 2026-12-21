@@ -3,6 +3,33 @@ import src.core.status_page.status.run_status as status_module
 from PyQt6.QtCore import Qt
 
 
+def test_result_page_uses_published_outdir(qtbot, monkeypatch, tmp_path):
+    monkeypatch.setattr(results_module, "json_read", lambda *_args: {})
+    monkeypatch.setattr(
+        results_module,
+        "list_files_in_directory",
+        lambda *_args: ["demo-run"],
+    )
+    monkeypatch.setattr(results_module, "is_private_run", lambda *_args: False)
+
+    launch_dir = tmp_path / "runs" / "demo-run"
+    launch_dir.mkdir(parents=True)
+    outdir = tmp_path / "results" / "demo"
+    outdir.mkdir(parents=True)
+
+    page = results_module.PipelineResultsPage()
+    qtbot.addWidget(page)
+    page.RUN_DIR = str(tmp_path / "runs")
+
+    monkeypatch.setattr(
+        results_module,
+        "json_read",
+        lambda *_args: {"outdir": str(outdir)},
+    )
+
+    assert page._get_result_directory("demo-run") == outdir
+
+
 def test_result_page_selects_runs_and_enables_archive_decryption(
     qtbot, monkeypatch
 ):
@@ -79,6 +106,8 @@ def test_status_page_selects_multiple_runs(qtbot, monkeypatch):
     ]
     assert all(card.height() == 90 for card in cards)
     assert all(card.selection_checkbox.isHidden() for card in cards)
+    assert cards[0]._name_label.text() == "first"
+    assert cards[0].name == "first.txt"
 
     page.selection_toolbar.selection_mode_toggle.setChecked(True)
     page.selection_toolbar.select_all_button.click()
